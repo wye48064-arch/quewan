@@ -106,8 +106,20 @@ internal class BottomBarSelectionState(
     var pendingTarget: String? by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * "离开搜索页进库"重置纪元：仅在 `selectedKey == SEARCH` 时点 tab 递增。
+     * Glasmio 底栏在 Compose 侧以 `key(searchExitEpoch)` 包裹——纪元变化即整体重建
+     * 底栏子树（宿主/主题不动），Glasmio 内部 NavigationTabMotion 以新 selectedIndex
+     * 为初始中心（无旧位置），透镜直接出现在目标库、不扫过中间 tab 的帧。
+     * 库↔库、设置页→库不递增：保留 Glasmio 原有的自然滑动。
+     */
+    var searchExitEpoch: Int by mutableStateOf(0)
+        private set
+
     /** 点击三库 tab：先定目标（透镜一次到位），再关覆盖页 + 标准 tab 导航。 */
     fun onTabClick(route: String) {
+        // 搜索页 → 库：递增纪元重置底栏运动状态（防止弹簧从搜索前旧中心扫过中间 tab）
+        if (selectedKey == RouteKey.SEARCH) searchExitEpoch++
         pendingTarget = route
         selectedKey = route
         navigateToTab(navController, route)

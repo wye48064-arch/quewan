@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -97,13 +98,21 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                     enter = fadeIn() + slideInVertically { it },
                     exit = fadeOut() + slideOutVertically { it },
                 ) {
-                    GlasmioBottomBar(
-                        selectedKey = bottomBarState.selectedKey,
-                        onRouteSelected = { route -> bottomBarState.onTabClick(route) },
-                        onSearchClick = { bottomBarState.onSearchClick() },
-                        // 距左右屏缘 16dp、距底部安全区 8dp（与 Backdrop 版规范对齐）
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    )
+                    // 搜索页→库：selectedKey 从 SEARCH 切到库时，Glasmio 内部弹簧的旧中心
+                    // 仍停在搜索前的上一个主栏选中项（书库），从旧中心 moveTo 新中心途中
+                    // 会扫过中间 tab（如音库）若干帧。key(searchExitEpoch) 纪元变化时
+                    // 只重建底栏子树（GlasmioTheme/GlasmioBackdropHost 不动，不闪屏），
+                    // 新子树以目标库为初始中心，透镜第一帧即在目标库。
+                    // 库↔库 / 设置页→库：纪元不变，保留 Glasmio 自然滑动。
+                    key(bottomBarState.searchExitEpoch) {
+                        GlasmioBottomBar(
+                            selectedKey = bottomBarState.selectedKey,
+                            onRouteSelected = { route -> bottomBarState.onTabClick(route) },
+                            onSearchClick = { bottomBarState.onSearchClick() },
+                            // 距左右屏缘 16dp、距底部安全区 8dp（与 Backdrop 版规范对齐）
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        )
+                    }
                 }
             },
         )
