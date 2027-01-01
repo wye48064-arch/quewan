@@ -40,3 +40,8 @@ include(":core-storage")
 include(":feature-bookshelf")
 include(":feature-audio")
 include(":feature-video")
+
+// S2 Legado 复刻模块：feature-legado-book（namespace io.legado.app）+ 从 legado-new 复制的两个库模块
+include(":feature-legado-book")
+include(":modules:book")
+include(":modules:rhino")

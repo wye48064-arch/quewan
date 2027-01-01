@@ -63,6 +63,8 @@ dependencies {
     implementation(project(":feature-bookshelf"))
     implementation(project(":feature-audio"))
     implementation(project(":feature-video"))
+    // S2 Legado 复刻：Step 0 spike 验证（namespace io.legado.app）
+    implementation(project(":feature-legado-book"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
