@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,8 +81,9 @@ import kotlinx.coroutines.launch
  *   onDismiss/placeholder/cancelLabel/transition/sourceBoundsInWindow/results），
  *   业务差异仅一处：handleBack=true（我们的搜索是 state 而非路由，需拦物理返回键收起搜索；
  *   autoFocus 用库默认 true —— 点搜索钮即展开并弹键盘，用户拍板）；
- * - 底栏淡出（sample L742-768）：`searchMorph = transition.progressState.value`；
- *   `alpha = 1 - searchMorph`、`scale = 1 - 0.08f * searchMorph`、pivot 右上；
+ * - 底栏退场（相对 sample L742-768 的修正，消叠影）：p 0→0.30 内
+ *   `alpha = 1 − p/0.30` 快速归零、`scale = 1 − 0.05·(p/0.30)`；p≥0.30 后底栏从组合移除；
+ *   关闭时 p 回落到 <0.30 才回来淡入（同公式反向）；搜索条展开与键盘保持库内行为；
  * - `SampleBottomBar`（sample L940-974）→ [GlasmioBottomBar]：`GlasmioNavigationBarWithTrailingItem`
  *   原样参数（items/trailingItem/selectedKey/onSelected/onReselect/onExpand/compactProgress/
  *   style=Portrait/detachTrailingItem=true/backdrop/onItemBoundsChanged）+ 原样 modifier 链
@@ -146,8 +148,12 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
     GlasmioTheme {
         // sample L436：共享搜索过渡时钟（ζ1/k195 ≈0.45s）
         val searchTransition = rememberGlasmioSearchTransition(searchActive)
-        // sample L742：淡出/缩放与搜索条展开同曲线
-        val searchMorph = searchTransition.progressState.value.coerceIn(0f, 1f)
+        // 底栏快速退场窗口（p≥0.30 底栏 alpha 已归 0 并从组合移除）：
+        // 组合期只在跨 0.30 阈值时重组一次（derivedStateOf 结果不变不通知）；
+        // 帧内 alpha/scale 在 graphicsLayer 绘制块里读 p —— 过渡期整树零重组。
+        val barComposed by remember(searchTransition) {
+            derivedStateOf { searchTransition.progressState.value < SearchBarExitEnd }
+        }
 
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
@@ -170,9 +176,12 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                 }
             },
             overlayContent = { _ ->
-                // sample L742-768 原样：底栏在非搜索态或淡出未完时保留，alpha/scale 淡出。
-                // 适配：搜索期间加指针屏蔽（淡出后不可见的底栏不可点，避免误跳 tab）。
-                if (showBottomBar && (!searchActive || searchMorph > 0f)) {
+                // 底栏"快速先退场"（相对 sample alpha=1−p 的修正）：
+                // - p<0.30 内 alpha = 1−p/0.30 面归零（约全过渡 30% 时长≈135ms），scale 轻缩 1→0.95；
+                // - p≥0.30（alpha 已 0）后直接从组合移除：不再绘制/采样双层玻璃（消除叠影 +
+                //   过渡期只渲染"搜索条+键盘"两层，帧率收益点）；关闭时 p 回落到 <0.30 才回来淡入。
+                // - 搜索期间保留指针屏蔽（防误触隐形底栏）。
+                if (showBottomBar && barComposed) {
                     GlasmioBottomBar(
                         selectedKey = bottomBarState.selectedKey,
                         pendingMotion = bottomBarState.pendingMotion,
@@ -181,6 +190,7 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                         scrollHintProgress = navigationScrollState.scrollHintProgress,
                         windowInsets = bottomSafeInsets,
                         bottomMargin = bottomBarMargin,
+                        bounceEnabled = !searchActive,
                         onRouteSelected = { route ->
                             // 切 tab 顺手 expand 复位：不把收缩态带进新库
                             navigationScrollState.expand()
@@ -211,9 +221,12 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                                 },
                             )
                             .graphicsLayer {
-                                // sample L748-756 原样：alpha = 1 - morph、scale = 1 - 0.08·morph、pivot 右上
-                                alpha = 1f - searchMorph
-                                val scale = 1f - 0.08f * searchMorph
+                                // 快速退场：alpha = 1 − p/0.30（p≥0.30 时 0，且此时已移出组合）、
+                                // scale = 1 − 0.05·(p/0.30)（轻微缩小，pivot 右上；不再有 0.92 大缩放）
+                                val p = searchTransition.progressState.value.coerceIn(0f, 1f)
+                                val fade = (p / SearchBarExitEnd).coerceIn(0f, 1f)
+                                alpha = 1f - fade
+                                val scale = 1f - 0.05f * fade
                                 scaleX = scale
                                 scaleY = scale
                                 transformOrigin = TransformOrigin(1f, 1f)
@@ -278,6 +291,7 @@ private fun GlasmioBottomBar(
     scrollHintProgress: State<Float>,
     windowInsets: WindowInsets,
     bottomMargin: Dp,
+    bounceEnabled: Boolean,
     onRouteSelected: (String) -> Unit,
     onExpand: () -> Unit,
     onSearchClick: () -> Unit,
@@ -315,7 +329,13 @@ private fun GlasmioBottomBar(
     val bobScale = remember { Animatable(1f) }
     val bobOffsetYDp = remember { Animatable(0f) }
     var handledMotionId by remember { mutableIntStateOf(0) }
-    LaunchedEffect(motionEventId) {
+    LaunchedEffect(motionEventId, bounceEnabled) {
+        // 搜索过渡期间抑制轻弹（避免与搜索淡出叠加的 graphicsLayer 动画，稳帧率）
+        if (!bounceEnabled) {
+            bobScale.snapTo(1f)
+            bobOffsetYDp.snapTo(0f)
+            return@LaunchedEffect
+        }
         if (motionEventId <= handledMotionId) return@LaunchedEffect
         handledMotionId = motionEventId
         when (pendingMotion) {
@@ -392,6 +412,14 @@ private fun GlasmioBottomBar(
         iconOverrides = iconOverrides,
     )
 }
+
+/**
+ * 底栏搜索退场窗口：p≥0.30 时底栏 alpha 已归 0 并从组合移除
+ * （相对 sample alpha=1−p 整段淡出的修正——先退净底栏再让搜索条/键盘在其上完整展开，
+ *  消除"三标签半透明 + 搜索条 + 键盘"三层叠影；同时过渡期少渲染一层玻璃，利于帧率）。
+ * 0.25~0.35 内可调：值越小底栏退得越快、留给搜索条的窗口越干净。
+ */
+private const val SearchBarExitEnd = 0.30f
 
 /** 系统动画开关（ANIMATOR_DURATION_SCALE=0）时轻弹直接落终态。 */
 @Composable
