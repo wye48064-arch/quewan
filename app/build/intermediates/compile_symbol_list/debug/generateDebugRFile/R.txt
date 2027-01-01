@@ -1,2 +1,0 @@
-int color quewan_background 0x0
-int style Theme_Quewan 0x0
