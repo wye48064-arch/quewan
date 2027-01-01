@@ -33,6 +33,8 @@ android {
         debug {
         }
         release {
+            // 测试用：release 挂 debug 签名以便本地安装做性能对比（正式发布前改用 release keystore）
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
