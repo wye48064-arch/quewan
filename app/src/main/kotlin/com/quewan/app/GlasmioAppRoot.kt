@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -52,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,6 +74,7 @@ import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.scaffold.GlasmioFloatingSearch
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
@@ -78,6 +82,7 @@ import com.quewan.core.common.ServiceRegistry
 import com.quewan.core.model.RouteKey
 import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.BottomTab
+import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.theme.QuewanTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -99,9 +104,16 @@ import kotlinx.coroutines.launch
  * - 引擎可用性：仅 API 31+ 由 [QuewanAppRoot] 分流进入，31 以下自动回落 Backdrop 版；
  * - 主题融合：外层仍是 QuewanTheme（自有页面 token 不变），GlasmioTheme 只包裹
  *   Glasmio 宿主与底栏，两套颜色体系并行、不求完美统一。
+ *
+ * @param bottomAccessory 底部附件槽（S3 迷你播放条接入点）：位于底栏行上方 8dp 的独立一行，
+ *   S1/S2 传 null 不占位。层级语义：页面内容 < 底栏行（三标签/搜索区）< 附件槽，
+ *   紧凑胶囊永远是"底栏行"内水平收拢，不会向上侵占音条区域。
  */
 @Composable
-fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
+fun GlasmioAppRoot(
+    settingsRepository: SettingsRepository,
+    bottomAccessory: (@Composable () -> Unit)? = null,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -133,6 +145,15 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
     // 组合下真机不可见，已按备选方案实现，三库互切动效不受影响）
     val idleCompactProgress: State<Float> = remember { mutableStateOf(0f) }
 
+    // 滚动收缩（Glasmio 官方驱动）：绑定当前可见页的滚动容器（PageScrollBus，空态页登记）。
+    // enabled 条件：顶层三库页 + 非搜索态（搜索过渡与滚动收缩互斥，任一时刻只有一路驱动收缩）。
+    val isTabRoute = bottomTabForRoute(currentRoute) != null
+    val pageScroll = PageScrollBus.scrollState
+    val scrollNavState = rememberGlasmioNavigationScrollState(
+        scrollState = pageScroll,
+        enabled = isTabRoute && !searchActive,
+    )
+
     // 紧凑胶囊实测宽度（px）：搜索框左侧让位量动态计算，保证与胶囊恒定 8dp 间隙
     // （胶囊含"图标+库名"，宽度随文字/字体缩放变化，不能写死 44dp 常量）
     var compactCapsuleWidthPx by remember { mutableIntStateOf(0) }
@@ -147,21 +168,38 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
     GlasmioTheme {
         // 共享过渡时钟（spring ζ=1, k=195 ≈ 0.45s）：p=0 普通底栏 → p=1 搜索态
         val searchTransition = rememberGlasmioSearchTransition(searchActive)
-        // 三段接力（见 SearchBarCollapseEnd 等常量注释）：
-        // 阶段 B/C 才组合紧凑胶囊（p>0.30）；derivedStateOf 只在跨阈值时触发重组，
-        // 帧内 alpha/scale/translation 在 graphicsLayer 绘制块里读 p，不重组
-        val showCompactCapsule by remember(searchTransition) {
-            derivedStateOf { searchTransition.progressState.value > CompactCapsuleEnterStart }
+        // 统一"缩进"驱动 c = max(搜索过渡进度 p, 滚动收缩进度 scrollNavState.compactProgress)：
+        // 搜索与滚动共用同一套收拢公式（两路互斥：searchActive 时 scrollNavState.enabled=false）。
+        // derivedStateOf 只在跨阈值时触发重组；帧内 alpha/scale/translation 在 graphicsLayer 里读 c
+        val collapseProgress: State<Float> = remember(searchTransition, scrollNavState) {
+            derivedStateOf {
+                maxOf(
+                    searchTransition.progressState.value,
+                    scrollNavState.compactProgress.value,
+                )
+            }
+        }
+        // 阶段 B 才组合紧凑胶囊（c>0.30）
+        val showCompactCapsule by remember(collapseProgress) {
+            derivedStateOf { collapseProgress.value > CompactCapsuleEnterStart }
+        }
+        // 底栏不可见期（c>0.30，即 alpha 已归 0）：屏蔽其点击，避免点到"隐形的三标签"
+        // （滚动收缩到紧凑胶囊时同样生效；c 回落 ≤0.30 底栏可见即恢复可点）
+        val barObscured by remember(collapseProgress) {
+            derivedStateOf { collapseProgress.value > SearchBarCollapseEnd }
         }
 
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = { _ ->
-                // 采样层补不透明底色：转场瞬间页面尚未完全覆盖时不许露黑底
+                // 采样层补不透明底色：转场瞬间页面尚未完全覆盖时不许露黑底；
+                // nestedScroll 挂在 NavHost 的祖先层（仅观察、不消费 drag），
+                // 让页面内滚动冒泡给 Glasmio 滚动状态机触发底栏收缩
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(QuewanTheme.colors.background),
+                        .background(QuewanTheme.colors.background)
+                        .nestedScroll(scrollNavState.nestedScrollConnection),
                 ) {
                     QuewanNavHost(
                         navController = navController,
@@ -183,7 +221,7 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .then(
-                            if (searchActive) {
+                            if (searchActive || barObscured) {
                                 Modifier.pointerInput(Unit) {
                                     awaitPointerEventScope {
                                         while (true) {
@@ -208,10 +246,18 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                             pendingMotion = bottomBarState.pendingMotion,
                             motionEventId = bottomBarState.motionEventId,
                             compactProgress = idleCompactProgress,
-                            onRouteSelected = { route -> bottomBarState.onTabClick(route) },
+                            onRouteSelected = { route ->
+                                // 切 tab 顺手展开复位：不把滚动收缩态带进新库
+                                scrollNavState.expand()
+                                bottomBarState.onTabClick(route)
+                            },
                             onSearchClick = {
-                                // 守卫：已激活则忽略（快速连点无副作用，不触发任何路由跳转）
-                                if (!searchActive) searchActive = true
+                                // 守卫：已激活则忽略（快速连点无副作用，不触发任何路由跳转）；
+                                // 若底栏处于滚动收缩态先 expand 再开搜索（c=max 平滑接力不闪）
+                                if (!searchActive) {
+                                    scrollNavState.expand()
+                                    searchActive = true
+                                }
                             },
                             // 紧凑态点胶囊：收起搜索恢复三标签（当前方案下紧凑态不显示，回调保留）
                             onCompactExpand = collapseSearch,
@@ -222,34 +268,60 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                             modifier = Modifier
                                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                                 .graphicsLayer {
-                                    // 阶段 A（p 0→0.30）：底栏向左收拢并淡出（轴=左缘中点，
-                                    // scaleX 1→0.65、scaleY 1→0.92），0.30 前 alpha 归 0；
-                                    // p>0.30 的 scale 为不可见终值残量，收起时同曲线反演
-                                    val p = searchTransition.progressState.value.coerceIn(0f, 1f)
-                                    alpha = 1f - (p / SearchBarCollapseEnd).coerceIn(0f, 1f)
-                                    scaleX = 1f - 0.35f * p
-                                    scaleY = 1f - 0.08f * p
+                                    // 阶段 A（c 0→0.30，c=max(搜索进度, 滚动收缩进度)）：
+                                    // 底栏向左收拢并淡出（轴=左缘中点，scaleX 1→0.65、
+                                    // scaleY 1→0.92），0.30 前 alpha 归 0；
+                                    // c>0.30 的 scale 为不可见终值残量，回落到 0 时同曲线反演
+                                    val c = collapseProgress.value.coerceIn(0f, 1f)
+                                    alpha = 1f - (c / SearchBarCollapseEnd).coerceIn(0f, 1f)
+                                    scaleX = 1f - 0.35f * c
+                                    scaleY = 1f - 0.08f * c
                                     transformOrigin = TransformOrigin(0f, 0.5f)
                                 },
                         )
                     }
                 }
 
-                // 2) 搜索态左侧紧凑胶囊（当前选中的库，accent 图标+文字）：
-                //    三段接力第 2 段（p 0.30→0.70）：从左弹出落位（alpha 0→1、scale 0.80→1、
-                //    translationX −10dp→0），p≤0.30 不组合不拦截触摸；收起时 0.70→0.30 先退场，
-                //    底栏再于 0.30→0 归位 → 任何时刻主要只存在一个形态。
-                //    定位与搜索框共用底边基线（IME 避让见 SearchCompactCapsuleSlot）。
+                // 2) 紧凑胶囊（当前选中的库，accent 图标+文字）：
+                //    三段接力第 2 段（c 0.30→0.70）：从左弹出落位（alpha 0→1、scale 0.80→1、
+                //    translationX −10dp→0），c≤0.30 不组合不拦截触摸；
+                //    c 由 max(搜索进度, 滚动收缩进度) 合成 —— 滚动收缩时同一胶囊、同一公式。
+                //    onClick：搜索态 → 收起搜索；滚动紧凑态 → scrollNavState.expand() 回弹展开。
+                //    定位与搜索框共用底边基线（IME 避让只在有键盘时生效，滚动紧凑态 IME=0）。
                 SearchCompactCapsuleSlot(
                     visible = showCompactCapsule,
-                    progressState = searchTransition.progressState,
+                    progressState = collapseProgress,
                     tab = bottomTabForRoute(bottomBarState.selectedKey) ?: BottomTab.BOOKSHELF,
-                    onClick = collapseSearch,
+                    onClick = {
+                        if (searchActive) collapseSearch() else scrollNavState.expand()
+                    },
                     onWidthChanged = { compactCapsuleWidthPx = it },
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
 
-                // 3) 浮动搜索层（位于底栏与紧凑胶囊之上）：active 时搜索框自搜索件位置向左展开。
+                // 3) 底部附件槽（S3 迷你播放条接入点；S1/S2 传 null 不占位）：
+                //    纵向栈的上一层 —— 位于底栏行上方（底栏 58dp + 底留白 8dp + 行间 8dp），
+                //    横向 16dp 与底栏对齐。层级语义：内容 < 底栏行 < 附件槽；
+                //    紧凑胶囊/搜索框永远在底栏行内水平收拢，不向上侵占音条区域
+                //    （缩进停在搜索区与音条之间，不遮挡音条）。
+                if (bottomAccessory != null) {
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(bottom = BottomBarRowHeight + 16.dp)
+                            .padding(horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        bottomAccessory()
+                    }
+                }
+
+                // 4) 浮动搜索层（位于底栏行之上）：搜索激活（searchActive）时搜索框自搜索件
+                //    位置向左展开；autoFocus=false —— 展开时不自动聚焦弹键盘，
+                //    用户点击输入框后由 Glasmio 内置输入框自行聚焦弹 IME。
+                //    收起搜索（searchActive=false）与滚动收缩互不影响（c 驱动各自收拢/回位）。
                 //    start padding 动态 = 16(左缘) + 胶囊实测宽 + 8(间隙) − 库内 sideMargin，
                 //    展开后的输入框与紧凑胶囊恒定 8dp 间隙（键盘弹起/收起两种 margin 下都对）。
                 GlasmioFloatingSearch(
@@ -258,9 +330,10 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                     onQueryChange = { query = it },
                     onSearch = { /* S1 无真实搜索：键盘已由库内收起，结果区显示占位提示 */ },
                     onDismiss = collapseSearch,
-                    placeholder = "搜索 书库 / 音库 / 影库",
+                    placeholder = "搜索书·音·影",
                     cancelLabel = "取消",
                     handleBack = true,
+                    autoFocus = false, // 点搜索钮只展开不弹键盘；点输入框后由库内输入框自行聚焦
                     transition = searchTransition,
                     sourceBoundsInWindow = searchSourceBounds,
                     modifier = Modifier
@@ -293,8 +366,8 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
  * Glasmio 版底栏：导航胶囊（书库/音库/影库）+ 独立 trailing 搜索件。
  *
  * - detachTrailingItem = true：搜索件始终为独立 icon-only 玻璃胶囊（MeiloX 悬浮搜索同款）；
- * - [compactProgress] 现固定传恒 0 的展开态：搜索激活时底栏由调用方整体淡出
- *   （sample 同款 alpha/scale），左侧紧凑胶囊改由调用方自绘（SearchCompactCapsule）——
+ * - [compactProgress] 固定传恒 0 的展开态：统一收拢驱动 c>0.30 时底栏由调用方淡出收拢
+ *   （搜索过渡或滚动收缩共用同一套公式），左侧紧凑胶囊改由调用方自绘（SearchCompactCapsule）——
  *   实测 Glasmio 原生 compact 形态在 detachTrailingItem + BottomNavigationContact 组合下
  *   真机不绘制（FullTabContent 已按 compactState 淡出、但紧凑胶囊不可见），
  *   故不走原生收拢路径；Glasmio 内部 compactItem ?: selectedItem 仍保证一旦可见即显示当前库；
@@ -456,6 +529,12 @@ private fun rememberAnimationsEnabled(): Boolean {
 private const val SearchBarCollapseEnd = 0.30f
 private const val CompactCapsuleEnterStart = 0.30f
 private const val CompactCapsuleEnterEnd = 0.70f
+
+/**
+ * Glasmio 竖屏底栏行高度（NavigationBarSurfaceHeight = 58dp）。
+ * 用于底部附件槽（S3 迷你播放条）的纵向避让：附件槽底距 = 底栏行高 + 底留白 8dp + 行间 8dp。
+ */
+private val BottomBarRowHeight = 58.dp
 
 /**
  * 紧凑胶囊定位槽：与 GlasmioFloatingSearch 的搜索框**共用同一底边基线**，
