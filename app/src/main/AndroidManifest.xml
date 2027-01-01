@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Glasmio AAR 声明 minSdk=31，本工程按 D1 决策 minSdk=26；
+         用 overrideLibrary 放开合并，Glasmio 版仅在 API 31+ 运行时启用（QuewanAppRoot 分流） -->
+    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.core,
+        io.github.neoruaa.glasmio.glass,
+        io.github.neoruaa.glasmio.ui,
+        io.github.neoruaa.glasmio.scaffold,
+        io.github.neoruaa.glasmio.icons,
+        com.nevoit.sfcompose.library" />
+
 
     <application
         android:allowBackup="true"

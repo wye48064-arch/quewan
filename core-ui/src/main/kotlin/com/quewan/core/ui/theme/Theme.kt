@@ -35,6 +35,12 @@ data class QuewanColors(
     val onAccent: Color,
     /** 玻璃表面可读性 tint（onDrawSurface 半透明基底）。 */
     val glassTint: Color,
+    /** 玻璃层前景主色（玻璃件上的主要图标/文本，如搜索件常态图标）。 */
+    val onGlassPrimary: Color,
+    /** 玻璃层前景次级色（玻璃件上的未选中项）。 */
+    val onGlassSecondary: Color,
+    /** 玻璃关闭降级时实色件的描边色（1dp）。 */
+    val outlineVariant: Color,
     /** 分割线色。 */
     val divider: Color,
 )
@@ -57,6 +63,9 @@ val LightColors = QuewanColors(
     accent = Color(0xFF0A84FF),
     onAccent = Color(0xFFFFFFFF),
     glassTint = Color(0x59FFFFFF),
+    onGlassPrimary = Color(0xFF1A1A1E),
+    onGlassSecondary = Color(0x991A1A1E),
+    outlineVariant = Color(0xFFDBDBE1),
     divider = Color(0x1F000000),
 )
 
@@ -69,6 +78,9 @@ val DarkColors = QuewanColors(
     accent = Color(0xFF0A84FF),
     onAccent = Color(0xFFFFFFFF),
     glassTint = Color(0x730E0E12),
+    onGlassPrimary = Color(0xFFF2F2F6),
+    onGlassSecondary = Color(0x99F2F2F6),
+    outlineVariant = Color(0xFF34343C),
     divider = Color(0x1FFFFFFF),
 )
 

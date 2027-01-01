@@ -51,6 +51,10 @@ dependencies {
     implementation(project(":core-storage"))
     // app 壳直接使用 layerBackdrop 将 NavHost 内容区声明为玻璃采样源（GlassSurface 所需）
     implementation(libs.backdrop)
+    // 玻璃对比引擎（Glasmio 版底栏，设置页可切换；仅 API 31+ 生效，低版本回落 Backdrop 版）
+    // 注意：其 AAR minSdk=31，app manifest 已用 tools:overrideLibrary 放开合并，运行时按 API 分流
+    implementation(libs.glasmio.ui)
+    implementation(libs.glasmio.scaffold)
 
     // feature 模块：仅参与打包与 META-INF/services 清单合并，
     // 删除 feature 时同步注释掉对应行（连同 settings.gradle.kts 的 include）即可隔离编译
