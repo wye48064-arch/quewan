@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +58,7 @@ import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationBarBottomMargin
 import io.github.neoruaa.glasmio.scaffold.glasmioNavigationScrollHint
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
@@ -64,6 +66,7 @@ import com.quewan.core.common.ServiceRegistry
 import com.quewan.core.model.RouteKey
 import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.BottomTab
+import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.theme.QuewanTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -75,8 +78,8 @@ import kotlinx.coroutines.launch
  * - `rememberGlasmioSearchTransition`（sample L436）→ GlasmioTheme 内；
  * - `GlasmioFloatingSearch`（sample L537）→ 参数逐项照抄（active/query/onQueryChange/onSearch/
  *   onDismiss/placeholder/cancelLabel/transition/sourceBoundsInWindow/results），
- *   业务差异仅两处：autoFocus=false（点搜索钮不弹键盘、点输入框才弹）、
- *   handleBack=true（我们的搜索是 state 而非路由，需拦物理返回键收起搜索）；
+ *   业务差异仅一处：handleBack=true（我们的搜索是 state 而非路由，需拦物理返回键收起搜索；
+ *   autoFocus 用库默认 true —— 点搜索钮即展开并弹键盘，用户拍板）；
  * - 底栏淡出（sample L742-768）：`searchMorph = transition.progressState.value`；
  *   `alpha = 1 - searchMorph`、`scale = 1 - 0.08f * searchMorph`、pivot 右上；
  * - `SampleBottomBar`（sample L940-974）→ [GlasmioBottomBar]：`GlasmioNavigationBarWithTrailingItem`
@@ -130,9 +133,15 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
         .union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
     val bottomBarMargin = glasmioNavigationBarBottomMargin(bottomSafeInsets)
 
-    // 恒 0 进度：本版不做滚动最小化（接口按 sample 形态保留）
-    val idleCompactProgress: State<Float> = remember { mutableStateOf(0f) }
-    val idleScrollHintProgress: State<Float> = remember { mutableStateOf(0f) }
+    // sample L437：滚动收缩状态机（数据源 = PageScrollBus 当前可见页的 ScrollState，
+    // EmptyLibraryScreen 已登记自己的 rememberScrollState；搜索态/非 tab 页禁用）。
+    // 这套 compactProgress 与底部附件槽（音条）无关 —— 没有音条同样收缩，照 sample 直连即可。
+    val isTabRoute = bottomTabForRoute(currentRoute) != null
+    val pageScroll = PageScrollBus.scrollState
+    val navigationScrollState = rememberGlasmioNavigationScrollState(
+        scrollState = pageScroll,
+        enabled = isTabRoute && !searchActive,
+    )
 
     GlasmioTheme {
         // sample L436：共享搜索过渡时钟（ζ1/k195 ≈0.45s）
@@ -143,11 +152,14 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = { _ ->
-                // 采样层补不透明底色：转场瞬间页面尚未完全覆盖时不许露黑底
+                // 采样层补不透明底色：转场瞬间页面尚未完全覆盖时不许露黑底；
+                // sample L612：内容容器挂 nestedScroll（库仅观察滚动、不消费 drag），
+                // 页面内滚动冒泡给 Glasmio 滚动状态机触发底栏收缩/恢复
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(QuewanTheme.colors.background),
+                        .background(QuewanTheme.colors.background)
+                        .nestedScroll(navigationScrollState.nestedScrollConnection),
                 ) {
                     QuewanNavHost(
                         navController = navController,
@@ -165,11 +177,16 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                         selectedKey = bottomBarState.selectedKey,
                         pendingMotion = bottomBarState.pendingMotion,
                         motionEventId = bottomBarState.motionEventId,
-                        compactProgress = idleCompactProgress,
-                        scrollHintProgress = idleScrollHintProgress,
+                        compactProgress = navigationScrollState.compactProgress,
+                        scrollHintProgress = navigationScrollState.scrollHintProgress,
                         windowInsets = bottomSafeInsets,
                         bottomMargin = bottomBarMargin,
-                        onRouteSelected = { route -> bottomBarState.onTabClick(route) },
+                        onRouteSelected = { route ->
+                            // 切 tab 顺手 expand 复位：不把收缩态带进新库
+                            navigationScrollState.expand()
+                            bottomBarState.onTabClick(route)
+                        },
+                        onExpand = navigationScrollState::expand,
                         onSearchClick = {
                             // 守卫：已激活则忽略（快速连点无副作用，不触发任何路由跳转）
                             if (!searchActive) searchActive = true
@@ -206,8 +223,8 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
 
                 // sample L537-552 原样：GlasmioFloatingSearch（自搜索圆 bounds 向左展开，
                 // 库内自带 IME 避让/右锚 morph/取消钮/结果层）。
-                // 业务差异：autoFocus=false（点搜索圆不弹键盘，点输入框才弹）；
-                // handleBack=true（搜索是 state 非路由，物理返回先收起搜索）。
+                // 业务差异仅 handleBack=true（搜索是 state 非路由，物理返回先收起搜索）；
+                // autoFocus = true（恢复默认：点搜索钮即展开并弹键盘，用户拍板）。
                 GlasmioFloatingSearch(
                     active = searchActive,
                     query = query,
@@ -218,7 +235,7 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                     cancelLabel = "取消",
                     transition = searchTransition,
                     sourceBoundsInWindow = searchSourceBounds,
-                    autoFocus = false,
+                    autoFocus = true,
                     handleBack = true,
                     results = { padding ->
                         // S1 结果占位：仅 query 非空且 active 时由库内调用
@@ -262,6 +279,7 @@ private fun GlasmioBottomBar(
     windowInsets: WindowInsets,
     bottomMargin: Dp,
     onRouteSelected: (String) -> Unit,
+    onExpand: () -> Unit,
     onSearchClick: () -> Unit,
     onItemBoundsChanged: ((String, Rect) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -353,7 +371,7 @@ private fun GlasmioBottomBar(
         onReselect = { key ->
             if (key != RouteKey.SEARCH) onRouteSelected(key)
         },
-        onExpand = { /* compactProgress 恒 0，不会触发 */ },
+        onExpand = onExpand,
         compactProgress = compactProgress,
         style = GlasmioNavigationBarStyle.Portrait,
         detachTrailingItem = true,
