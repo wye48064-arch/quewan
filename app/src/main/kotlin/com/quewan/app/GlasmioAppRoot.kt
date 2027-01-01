@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,8 +97,9 @@ import kotlinx.coroutines.launch
  *   材质/折射/选中透镜/按压形变全部由 Glasmio 内部渲染；
  * - 搜索改为 MeiloX / iOS 26 式"底栏就地变搜索框"（拆解表 §4/§5）：
  *   点搜索件置 searchActive，同一 [rememberGlasmioSearchTransition] 时钟 p 驱动：
- *   ①p 0→0.45 主胶囊向左底锚缩放 1→0.70；②p 0.45→0.70 alpha→0 并交棒 43dp 搜索圆钮
- *   （仅当前库图标、底线同基线，左弹出）；③搜索条 41dp（覆盖 iconButtonSize）铺满；
+ *   ①p 0→0.45 主胶囊向左底锚缩放 1→0.70；②p 0.45→0.70 alpha→0 并交棒 48dp 搜索圆钮
+ *   （仅当前库图标、底线同基线，左弹出）；③搜索条 48dp（覆盖 iconButtonSize）铺满；
+ *   搜索态几何（21:02 版）：圆钮 48 左距 28 / 搜索条 48 右距 18 / 间隙 12 / 整行底距 2dp（下行 6）；
  * - 滚动最小化（拆解表 §4/§5）：整条底栏 0.86× + 下沉 5dp（底边锚定、alpha 恒 1），
  *   自控 spring（stiffness 380 / damping 30），上滑或点缩小的底栏恢复；
  * - 搜索与滚动互斥（searchActive 时滚动状态机 enabled=false）；无路由跳变；
@@ -164,17 +166,40 @@ fun GlasmioAppRoot(
         label = "scrollMinimizeQ",
     )
 
-    // 搜索圆钮（43dp）实测宽度（px）：搜索条左侧让位量动态计算，保证恒定 8dp 间隙；
+    // 搜索圆钮（48dp）实测宽度（px）：搜索条左侧让位量动态计算，保证恒定 12dp 间隙；
     // 未测量前（搜索圆钮尚未入场）用设计尺寸 SearchBubbleSize 兜底，避免让位量首帧跳变
     var compactCapsuleWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     // GlasmioFloatingSearch 内部 sideMargin：键盘弹起 8dp / 收起 20dp（源 floatingSearchSideMargin）
-    val searchFieldSideMargin = if (WindowInsets.ime.getBottom(density) > 0) 8.dp else 20.dp
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val searchFieldSideMargin = if (imeBottomPx > 0) 8.dp else 20.dp
+    // 新版基线（21:02 拆解表）：搜索态右侧目标 18dp → 收起态给搜索层整体右移 2dp 补偿（20−18）
+    val fieldRightCompensation =
+        if (imeBottomPx > 0) 0.dp else (searchFieldSideMargin - SearchBarRightInset).coerceAtLeast(0.dp)
+    // 搜索态整行底距：常态 8dp → 搜索态 2dp（整行下行 6dp）。
+    // 库内搜索条 resting 基线 = max(navBars∪cutout, 20dp[PortraitLayoutSideMargin], ime+8dp)；
+    // 这里把搜索层整体下移 Δ = (navBars∪cutout + 2dp) − max(navBars∪cutout, 20dp)，
+    // 圆钮槽用等价 windowInsetsPadding（见 SearchCompactCapsuleSlot）→ 两态同线；
+    // 键盘态 Δ=0，两方均以 IME 基线为准（IME+8dp）。
+    val sysBottomPx = WindowInsets.navigationBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Bottom)
+        .getBottom(density)
+    val fieldVerticalCompensation = with(density) {
+        if (imeBottomPx > 0) {
+            0.dp
+        } else {
+            val target = sysBottomPx + SearchRowBottom.roundToPx()
+            val internalBaseline = maxOf(sysBottomPx, 20.dp.roundToPx())
+            (target - internalBaseline).toDp()
+        }
+    }
     val compactCapsuleWidthDp =
         if (compactCapsuleWidthPx > 0) with(density) { compactCapsuleWidthPx.toDp() } else SearchBubbleSize
-    // 搜索条起 padding = 左缘 16 + 圆钮宽 + 间隙 8 − 库内 sideMargin（库内还会再加 sideMargin）
-    val searchFieldStartInset = (16.dp + compactCapsuleWidthDp + 8.dp - searchFieldSideMargin)
-        .coerceAtLeast(0.dp)
+    // 搜索条起 padding = 左距 28 + 圆钮宽 48 + 间隙 12 − 库内 sideMargin − 右移补偿
+    // （库内还会再加 sideMargin；右移补偿只改右距、不改变左缘目标：缺省 88dp）
+    val searchFieldStartInset = (SearchBubbleLeftInset + compactCapsuleWidthDp + SearchBarGap -
+        searchFieldSideMargin - fieldRightCompensation).coerceAtLeast(0.dp)
 
     GlasmioTheme {
         // 共享过渡时钟（Glasmio 内置 spring ζ=1, k=195 ≈0.45s，无法参数化，记录为库侧限制）：
@@ -295,7 +320,8 @@ fun GlasmioAppRoot(
                     }
                 }
 
-                // 2) 搜索态左侧圆钮（拆解表 §3/§5：43dp、仅当前选中项图标、accent 色、玻璃圆）：
+                // 2) 搜索态左侧圆钮（拆解表新版：48dp、距屏左 28dp、仅当前选中项图标（内 scale 0.86）、
+                //    accent 色、玻璃圆）：
                 //    由主胶囊缩放段之后接棒（p 0.45→0.70 从左弹出落位：alpha 0→1、
                 //    scale 0.80→1、translationX −10dp→0，底线锚定 (0.5,1)；
                 //    p≤0.45 不组合不拦截触摸）。底边与搜索条同一基线（IME 避让由 Slot 承担）。
@@ -323,8 +349,15 @@ fun GlasmioAppRoot(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(bottom = BottomBarRowHeight + 16.dp)
-                            .padding(horizontal = 16.dp),
+                            .padding(bottom = NormalRowBottom + BottomBarRowHeight + 8.dp)
+                            .padding(horizontal = 16.dp)
+                            .graphicsLayer {
+                                // 搜索态整行（48 高、底距 2dp）比常态（58 高、8dp）顶边低 16dp：
+                                // 音条随之下移 16dp（底距 74dp → 58dp），与行间距恒定 8dp
+                                val p = searchProgress.value.coerceIn(0f, 1f)
+                                translationY = (SearchRowDrop + (BottomBarRowHeight - SearchBarHeight))
+                                    .toPx() * p
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         bottomAccessory()
@@ -334,10 +367,11 @@ fun GlasmioAppRoot(
                 // 4) 浮动搜索层（位于底栏行之上）：搜索激活时搜索条自搜索件位置向左展开；
                 //    autoFocus=false —— 展开时不自动聚焦弹键盘，用户点输入框后由库内自行聚焦。
                 //    库侧限制：内部 morph spring（ζ=1,k=195≈0.45s）不可参数化，目标 0.30s
-                //    由底栏侧映射区间近似；搜索条高按 §3 为 41dp —— 通过覆盖
-                //    LocalGlassDimensions.iconButtonSize=41.dp 让库内 searchHeight 取 41dp。
-                //    start padding 动态 = 16(左缘) + 圆钮实测宽 + 8(间隙) − 库内 sideMargin，
-                //    展开后与 43dp 圆钮恒定 8dp 间隙（键盘弹起/收起两种 margin 下都对）。
+                //    由底栏侧映射区间近似；搜索条高按新版 §3 为 48dp —— 通过覆盖
+                //    LocalGlassDimensions.iconButtonSize=48.dp 让库内 searchHeight 取 48dp。
+                //    start padding 动态 = 左距 28 + 圆钮实测宽(48) + 间隙 12 − 库内 sideMargin
+                //    − 右移补偿；右距目标 18dp（收起态 +2 补偿）。展开后与圆钮恒定 12dp 间隙
+                //    （键盘弹起/收起两种 margin 下都对）；整行底距 2dp（常态 8dp，下行 6dp）。
                 CompositionLocalProvider(
                     LocalGlassDimensions provides
                         LocalGlassDimensions.current.copy(iconButtonSize = SearchBarHeight),
@@ -356,7 +390,10 @@ fun GlasmioAppRoot(
                         sourceBoundsInWindow = searchSourceBounds,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = searchFieldStartInset),
+                            .padding(start = searchFieldStartInset)
+                            // 基线/右距补偿：搜索态整行下移 6dp（底距 2dp）、右侧目标 18dp；
+                            // 键盘态两者补偿均为 0，仍跟随库内 IME+8dp 基线
+                            .offset(x = fieldRightCompensation, y = fieldVerticalCompensation),
                         results = { padding ->
                             // S1 结果占位：仅 query 非空且 active 时由库内调用
                             Box(
@@ -386,7 +423,7 @@ fun GlasmioAppRoot(
  *
  * - detachTrailingItem = true：搜索件始终为独立 icon-only 玻璃胶囊（MeiloX 悬浮搜索同款）；
  * - [compactProgress] 固定传恒 0 的展开态：底栏行自身不收缩，搜索态由调用方做
- *   "左底锚缩放 1→0.70 + 交棒 43dp 圆钮"（拆解表 §5），滚动最小化由调用方做
+ *   "左底锚缩放 1→0.70 + 交棒 48dp 圆钮"（拆解表 §5），滚动最小化由调用方做
  *   "整条 0.86× + 下沉 5dp（底边锚定）"（拆解表 §4）——实测 Glasmio 原生 compact 形态在
  *   detachTrailingItem + BottomNavigationContact 组合下真机不绘制
  *   （FullTabContent 已按 compactState 淡出、但紧凑胶囊不可见），故不走原生收拢路径；
@@ -542,7 +579,7 @@ private fun rememberAnimationsEnabled(): Boolean {
  * 搜索展开（拆解表 §4/§5，p = searchTransition.progressState.value，0=普通底栏，1=搜索态）。
  *
  * - [0, 0.45] 主胶囊向左底锚缩放 scale 1→0.70（向左侧收、底线齐平）；
- * - [0.45, 0.70] 主胶囊 alpha 1→0，同时 43dp 搜索圆钮从左弹出接棒
+ * - [0.45, 0.70] 主胶囊 alpha 1→0，同时 48dp 搜索圆钮从左弹出接棒
  *   （alpha 0→1、scale 0.80→1、translationX −10dp→0，底线锚定）；
  * - [0.70, 1] 搜索条铺满（GlasmioFloatingSearch 自身进度，库内实现不改）。
  *
@@ -554,13 +591,21 @@ private const val SearchBarShrinkEnd = 0.45f // 主胶囊缩放段终点（scale
 private const val SearchBarFadeEnd = 0.70f   // 主胶囊 alpha 归 0 点；圆钮入场同步结束
 
 /**
- * 拆解表 §3/§5 搜索态几何：
- * - 搜索圆钮 43dp（仅当前选中项图标）；
- * - 搜索条高 41dp（通过覆盖 Glasmio LocalGlassDimensions.iconButtonSize 实现）；
- * - 常态底栏 ≈ 285×61 → 搜索态明显更矮。
+ * 拆解表新版（21:02）搜索态几何：
+ * - 左侧搜索圆钮 48dp（仅当前选中项图标，图标内 scale≈0.86），距屏左 28dp；
+ * - 搜索条高 48dp（覆盖 Glasmio iconButtonSize），距屏右 18dp（收起态经 2dp 右移补偿）；
+ * - 圆钮与搜索条间隙 12dp；
+ * - 搜索态整行底距 2dp（常态 8dp）→ 整行下行 6dp（SearchRowDrop）；
+ * - 搜索态整体比常态矮：常态行 58dp → 搜索行 48dp（SearchBarHeight）。
  */
-private val SearchBubbleSize = 43.dp
-private val SearchBarHeight = 41.dp
+private val SearchBubbleSize = 48.dp
+private val SearchBarHeight = 48.dp
+private val SearchBubbleLeftInset = 28.dp
+private val SearchBarRightInset = 18.dp
+private val SearchBarGap = 12.dp
+private val NormalRowBottom = 8.dp
+private val SearchRowBottom = 2.dp
+private val SearchRowDrop = NormalRowBottom - SearchRowBottom // 6dp 下行
 
 /**
  * Glasmio 竖屏底栏行高度（NavigationBarSurfaceHeight = 58dp）。
@@ -600,10 +645,13 @@ private fun SearchCompactCapsuleSlot(
     modifier: Modifier = Modifier,
 ) {
     val imeInsets = WindowInsets.ime
+    // 底边基线（新版）：常态 = navigationBars∪displayCutout + 2dp（搜索态整行底距 2dp）；
+    // 键盘态 = ime + 8dp（与库内 searchBottomInsets 一致）。
+    // 注：不再有旧的 20dp floors —— 库内 resting 基线被 offset 补偿到 +2dp 与这里对齐。
     val baselineInsets = WindowInsets.navigationBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom)
-        .union(WindowInsets(bottom = 20.dp)) // GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
+        .add(WindowInsets(bottom = SearchRowBottom))
         .union(imeInsets.add(WindowInsets(bottom = 8.dp)))
         .only(WindowInsetsSides.Bottom)
     if (visible) {
@@ -612,7 +660,7 @@ private fun SearchCompactCapsuleSlot(
             onClick = onClick,
             modifier = modifier
                 .windowInsetsPadding(baselineInsets)
-                .padding(start = 16.dp)
+                .padding(start = SearchBubbleLeftInset)
                 .onGloballyPositioned { onWidthChanged(it.size.width) }
                 .graphicsLayer {
                     // 圆钮接棒段：p 0.45→0.70，从左弹出落位；反向收起时同公式自然反演
@@ -630,7 +678,7 @@ private fun SearchCompactCapsuleSlot(
 }
 
 /**
- * 搜索态左侧圆钮（拆解表 §3/§5）：43dp 圆形玻璃钮、仅当前选中库图标（accent 色），
+ * 搜索态左侧圆钮（拆解表新版：48dp 圆形玻璃钮、距屏左 28dp、仅当前选中库图标（内 scale 0.86），
  * Glasmio GlassSurface 材质（RegularSmall，与底栏同源）；点击收起搜索恢复三标签。
  *
  * 背景：Glasmio 原生 compact 形态（compactProgress → 主栏收拢）在我们的
@@ -654,7 +702,13 @@ private fun SearchCompactCapsule(
         Icon(
             imageVector = tab.icon,
             contentDescription = tab.label,
-            modifier = Modifier.size(20.dp),
+            // 图标在 48dp 圆内 scale≈0.86（拆解表新版）
+            modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer {
+                    scaleX = 0.86f
+                    scaleY = 0.86f
+                },
             tint = colors.accent,
         )
     }
