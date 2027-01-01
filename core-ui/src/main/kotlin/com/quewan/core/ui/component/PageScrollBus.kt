@@ -21,4 +21,16 @@ object PageScrollBus {
     /** 当前可见页的滚动状态；null 表示当前页无可滚动容器。 */
     var scrollState: ScrollableState? by mutableStateOf(null)
         internal set
+
+    /** feature 页登记自己的滚动状态（页面进入组合时调用，配合 [detach] 在退出时清理）。 */
+    fun attach(state: ScrollableState) {
+        scrollState = state
+    }
+
+    /** 注销：仅当登记的仍是 [state] 自己才清空（防 NavHost 交叉过渡期旧页误清新页）。 */
+    fun detach(state: ScrollableState) {
+        if (scrollState === state) {
+            scrollState = null
+        }
+    }
 }

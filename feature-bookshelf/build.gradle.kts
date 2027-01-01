@@ -34,4 +34,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.navigation.compose)
+    // S2-1 书架：SAF 文件选择器（rememberLauncherForActivityResult）
+    implementation(libs.androidx.activity.compose)
+    // S2-1 书架图标（MenuBook / Sort / Add / Check 在扩展图标集）
+    implementation("androidx.compose.material:material-icons-extended")
 }
