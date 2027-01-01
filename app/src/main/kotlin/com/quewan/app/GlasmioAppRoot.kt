@@ -1,37 +1,77 @@
 package com.quewan.app
 
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.scaffold.GlasmioFloatingSearch
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
+import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import com.quewan.core.common.ServiceRegistry
@@ -39,6 +79,8 @@ import com.quewan.core.model.RouteKey
 import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.BottomTab
 import com.quewan.core.ui.theme.QuewanTheme
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Glasmio 引擎根结构（正式方案 · MeiloX 同款玻璃；默认引擎）。
@@ -46,9 +88,13 @@ import com.quewan.core.ui.theme.QuewanTheme
  * 组装差异（vs Backdrop 版）：
  * - [GlasmioBackdropHost] 双槽位结构替代 layerBackdrop 方案：
  *   sampledContent 放共享内容层 [QuewanNavHost]（两引擎复用同一 NavHost），
- *   overlayContent 放 Glasmio 自带玻璃底栏；
+ *   overlayContent 放底栏 + 浮动搜索（搜索不跳路由，见下）；
  * - 底栏用 [GlasmioNavigationBarWithTrailingItem]（导航胶囊 + 独立 trailing 搜索件），
  *   材质/折射/选中透镜/按压形变全部由 Glasmio 内部渲染；
+ * - 搜索改为 MeiloX / iOS 26 式"底栏就地变搜索框"：点搜索件置 searchActive，
+ *   同一 [rememberGlasmioSearchTransition] 时钟驱动：底栏淡出（sample 同款 alpha/scale）
+ *   + 左侧自绘紧凑胶囊（当前库常显，Glasmio GlassSurface 同源材质）
+ *   + [GlasmioFloatingSearch] 自搜索件位置向左展开成全宽输入框，无路由跳变；
  * - 三 tab 用现有 material 图标经 iconOverrides 注入（不依赖 SF Symbols 字形命名猜测）；
  * - 引擎可用性：仅 API 31+ 由 [QuewanAppRoot] 分流进入，31 以下自动回落 Backdrop 版；
  * - 主题融合：外层仍是 QuewanTheme（自有页面 token 不变），GlasmioTheme 只包裹
@@ -70,7 +116,38 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
     // 聚合注册表收集各 feature 初始化器（ServiceLoader，运行时发现，无 feature 类 import）
     val featureInitializers = remember { ServiceRegistry.loadFeatureInitializers() }
 
+    // 搜索态（不跳路由）：激活时底栏胶囊收拢为紧凑胶囊（显示当前库）+ 搜索框就地展开。
+    // 搜索期间 selectedKey 保持当前库不变（不退化为 SEARCH、不跳回书库）。
+    var searchActive by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
+    // 搜索件在窗口中的实际 bounds：作为搜索框 morph 的起点（未捕获到时库内退回右缘方块起点）
+    var searchSourceBounds by remember { mutableStateOf<Rect?>(null) }
+    val collapseSearch: () -> Unit = {
+        searchActive = false
+        query = TextFieldValue("")
+    }
+    // 底栏自身的 compactProgress 保持恒 0（普通展开态）：搜索改为底栏淡出 + 自绘紧凑胶囊
+    // （见 overlayContent 注释；Glasmio 的 compact 形态在我们的 detachTrailingItem+Contact
+    // 组合下真机不可见，已按备选方案实现，三库互切动效不受影响）
+    val idleCompactProgress: State<Float> = remember { mutableStateOf(0f) }
+
+    // 紧凑胶囊实测宽度（px）：搜索框左侧让位量动态计算，保证与胶囊恒定 8dp 间隙
+    // （胶囊含"图标+库名"，宽度随文字/字体缩放变化，不能写死 44dp 常量）
+    var compactCapsuleWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    // GlasmioFloatingSearch 内部 sideMargin：键盘弹起 8dp / 收起 20dp（源 floatingSearchSideMargin）
+    val searchFieldSideMargin = if (WindowInsets.ime.getBottom(density) > 0) 8.dp else 20.dp
+    val compactCapsuleWidthDp = with(density) { compactCapsuleWidthPx.toDp() }
+    // 搜索框起 padding = 左缘 16 + 胶囊宽 + 间隙 8 − 库内 sideMargin（库内还会再加 sideMargin）
+    val searchFieldStartInset = (16.dp + compactCapsuleWidthDp + 8.dp - searchFieldSideMargin)
+        .coerceAtLeast(0.dp)
+
     GlasmioTheme {
+        // 共享过渡时钟（spring ζ=1, k=195 ≈ 0.45s）：底栏 compactProgress 与浮动搜索框同曲线衔接
+        val searchTransition = rememberGlasmioSearchTransition(searchActive)
+
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = { _ ->
@@ -89,30 +166,118 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                 }
             },
             overlayContent = { _ ->
-                // 悬浮玻璃底栏：仅顶层路由显示，沉浸式页自动隐藏
+                // 1) 悬浮玻璃底栏（位于浮动搜索层之下）：仅顶层路由显示，沉浸式页自动隐藏。
+                //    搜索时按 Glasmio sample 同款方式淡出（alpha 1→0、scale→0.92、右下 pivot，
+                //    绘制阶段读 progressState 不触发重组）；搜索期间屏蔽其点击
+                //    （Initial 阶段消费指针，避免淡出后的不可见底栏仍可被点到）。
+                //    compactProgress 保持恒 0：Glasmio 原生 compact 形态与 detachTrailingItem
+                //    组合下真机未绘制（tabs 已按 compactState 淡出、但紧凑胶囊不可见），
+                //    紧凑胶囊改由下方自绘（GlassSurface，材质同源）。
                 AnimatedVisibility(
                     visible = showBottomBar,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding(),
+                        .navigationBarsPadding()
+                        .then(
+                            if (searchActive) {
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial)
+                                                .changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                     enter = fadeIn() + slideInVertically { it },
                     exit = fadeOut() + slideOutVertically { it },
                 ) {
-                    // 搜索页→库：selectedKey 从 SEARCH 切到库时，Glasmio 内部弹簧的旧中心
-                    // 仍停在搜索前的上一个主栏选中项（书库），从旧中心 moveTo 新中心途中
-                    // 会扫过中间 tab（如音库）若干帧。key(searchExitEpoch) 纪元变化时
-                    // 只重建底栏子树（GlasmioTheme/GlasmioBackdropHost 不动，不闪屏），
-                    // 新子树以目标库为初始中心，透镜第一帧即在目标库。
+                    // 离开搜索路由进库：key(searchExitEpoch) 重置底栏运动状态（仅 Backdrop 版
+                    // 还有 SEARCH 路由会触发；Glasmio 版搜索不跳路由，纪元不递增，逻辑保留无害）。
                     // 库↔库 / 设置页→库：纪元不变，保留 Glasmio 自然滑动。
                     key(bottomBarState.searchExitEpoch) {
                         GlasmioBottomBar(
                             selectedKey = bottomBarState.selectedKey,
+                            pendingMotion = bottomBarState.pendingMotion,
+                            motionEventId = bottomBarState.motionEventId,
+                            compactProgress = idleCompactProgress,
                             onRouteSelected = { route -> bottomBarState.onTabClick(route) },
-                            onSearchClick = { bottomBarState.onSearchClick() },
+                            onSearchClick = {
+                                // 守卫：已激活则忽略（快速连点无副作用，不触发任何路由跳转）
+                                if (!searchActive) searchActive = true
+                            },
+                            // 紧凑态点胶囊：收起搜索恢复三标签（当前方案下紧凑态不显示，回调保留）
+                            onCompactExpand = collapseSearch,
+                            onItemBoundsChanged = { key, bounds ->
+                                if (key == RouteKey.SEARCH) searchSourceBounds = bounds
+                            },
                             // 距左右屏缘 16dp、距底部安全区 8dp（与 Backdrop 版规范对齐）
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            modifier = Modifier
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                                .graphicsLayer {
+                                    // 搜索淡出（sample 同款）：alpha 1→0、scale 1→0.92、pivot 右下
+                                    val p = searchTransition.progressState.value.coerceIn(0f, 1f)
+                                    alpha = 1f - p
+                                    val s = 1f - 0.08f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    transformOrigin = TransformOrigin(1f, 1f)
+                                },
                         )
                     }
+                }
+
+                // 2) 搜索态左侧紧凑胶囊（显示当前选中的库，accent 图标+文字）：
+                //    定位与 GlasmioFloatingSearch 的搜索框底边**完全同一基线**：
+                //    max(navigationBars∪displayCutout, 20dp[库内 PortaitLayoutSideMargin], ime+8dp)
+                //    —— 键盘弹起时随 IME 上浮与搜索框并排，收起时回落，全程水平对齐不闪
+                //    （由 SearchCompactCapsuleSlot 用 windowInsetsPadding 实现）。
+                //    高度 44dp、左缘 16dp、点击收起搜索；宽度实测回传用于动态计算搜索框让位。
+                SearchCompactCapsuleSlot(
+                    visible = searchActive,
+                    tab = bottomTabForRoute(bottomBarState.selectedKey) ?: BottomTab.BOOKSHELF,
+                    onClick = collapseSearch,
+                    onWidthChanged = { compactCapsuleWidthPx = it },
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+
+                // 3) 浮动搜索层（位于底栏与紧凑胶囊之上）：active 时搜索框自搜索件位置向左展开。
+                //    start padding 动态 = 16(左缘) + 胶囊实测宽 + 8(间隙) − 库内 sideMargin，
+                //    展开后的输入框与紧凑胶囊恒定 8dp 间隙（键盘弹起/收起两种 margin 下都对）。
+                GlasmioFloatingSearch(
+                    active = searchActive,
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSearch = { /* S1 无真实搜索：键盘已由库内收起，结果区显示占位提示 */ },
+                    onDismiss = collapseSearch,
+                    placeholder = "搜索 书库 / 音库 / 影库",
+                    cancelLabel = "取消",
+                    handleBack = true,
+                    transition = searchTransition,
+                    sourceBoundsInWindow = searchSourceBounds,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = searchFieldStartInset),
+                    results = { padding ->
+                        // S1 结果占位：仅 query 非空且 active 时由库内调用
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(padding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "搜索将在 S2 接入",
+                                style = TextStyle(fontSize = 14.sp),
+                                color = QuewanTheme.colors.onSurfaceVariant,
+                            )
+                        }
+                    },
+                ) {
+                    // 原页面由 sampledContent 层的 NavHost 渲染，本槽位留空（空查询时透明，不接管触摸）
                 }
             },
         )
@@ -123,19 +288,31 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
  * Glasmio 版底栏：导航胶囊（书库/音库/影库）+ 独立 trailing 搜索件。
  *
  * - detachTrailingItem = true：搜索件始终为独立 icon-only 玻璃胶囊（MeiloX 悬浮搜索同款）；
- * - compactProgress 固定 0f：quewan 无可折叠滚动头，保持展开态；
+ * - [compactProgress] 现固定传恒 0 的展开态：搜索激活时底栏由调用方整体淡出
+ *   （sample 同款 alpha/scale），左侧紧凑胶囊改由调用方自绘（SearchCompactCapsule）——
+ *   实测 Glasmio 原生 compact 形态在 detachTrailingItem + BottomNavigationContact 组合下
+ *   真机不绘制（FullTabContent 已按 compactState 淡出、但紧凑胶囊不可见），
+ *   故不走原生收拢路径；Glasmio 内部 compactItem ?: selectedItem 仍保证一旦可见即显示当前库；
  * - [selectedKey] 必为 items 或 trailingItem 的合法 key（由 BottomBarSelectionState 保证），
  *   绝不传空串——Glasmio 内部按 key 匹配选中项与透镜状态机，未知 key 会导致选中态失步；
- *   Glasmio 对"selectedKey 不在 items（=搜索页选中 trailing item）"有 hasSelection 守卫，
- *   主胶囊无选中、搜索件转 accent，属预期；
  * - tabItems / searchItem / iconOverrides 全部 remember 固化：
- *   避免每次重组新建条目对象导致 Glasmio 内部选中透镜/动效状态被重置（液态效果闪断）。
+ *   避免每次重组新建条目对象导致 Glasmio 内部选中透镜/动效状态被重置（液态效果闪断）；
+ * - 切库弹性动效（花点睛规格）只走 graphicsLayer（scale + translationY），不改 layout、无重排：
+ *   由 [pendingMotion] + [motionEventId] 驱动——递增 id 保证 key(reborn) 重建后的新实例
+ *   仍能识别并播放 POP_IN，已播事件不重播；pivot 取整体约 40% 宽处 ≈ 主胶囊中心；
+ *   因 GlasmioNavigationBarWithTrailingItem 是一体组件，外层 Modifier 会连带右侧搜索件
+ *   轻微同缩（幅度 ≤4%，视觉可接受），pivot 偏左已尽量减少搜索件位移。
  */
 @Composable
 private fun GlasmioBottomBar(
     selectedKey: String,
+    pendingMotion: TabMotion,
+    motionEventId: Int,
+    compactProgress: State<Float>,
     onRouteSelected: (String) -> Unit,
     onSearchClick: () -> Unit,
+    onCompactExpand: () -> Unit,
+    onItemBoundsChanged: ((String, Rect) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tabItems = remember {
@@ -166,8 +343,63 @@ private fun GlasmioBottomBar(
         )
     }
 
-    // quewan 无可折叠滚动头：固定展开态（compactProgress = 0）
-    val compactProgress: State<Float> = remember { mutableStateOf(0f) }
+    // ---- 切库弹性动效（花点睛规格，仅 graphicsLayer，不动 layout）----
+    // scale: 主胶囊缩放（同时作用于 scaleX/scaleY，不做非等比）；bobOffsetYDp: 纵向位移（单位 dp）
+    val animationsEnabled = rememberAnimationsEnabled()
+    val bobScale = remember { Animatable(1f) }
+    val bobOffsetYDp = remember { Animatable(0f) }
+    // 已处理的事件 id：key(searchExitEpoch) 重建出的新实例从 0 起，可补播 POP_IN
+    var handledMotionId by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(motionEventId) {
+        // 首次组合（id=0）或重放已处理事件：跳过
+        if (motionEventId <= handledMotionId) return@LaunchedEffect
+        handledMotionId = motionEventId
+        when (pendingMotion) {
+            // b) 搜索→库 · 弹入：scale 0.93→1（spring 自带一次过冲）、translationY +4dp→0
+            TabMotion.POP_IN -> {
+                if (!animationsEnabled) {
+                    bobScale.snapTo(1f)
+                    bobOffsetYDp.snapTo(0f)
+                    return@LaunchedEffect
+                }
+                val spec = spring<Float>(dampingRatio = 0.68f, stiffness = 420f)
+                coroutineScope {
+                    launch {
+                        bobScale.snapTo(0.93f)
+                        bobScale.animateTo(1f, spec)
+                    }
+                    launch {
+                        bobOffsetYDp.snapTo(4f)
+                        bobOffsetYDp.animateTo(0f, spec)
+                    }
+                }
+            }
+            // a) 三库互切 · 落地轻弹：scale 1→0.975→1、translationY 0→+2dp→0
+            TabMotion.LANDING -> {
+                if (!animationsEnabled) {
+                    bobScale.snapTo(1f)
+                    bobOffsetYDp.snapTo(0f)
+                    return@LaunchedEffect
+                }
+                val spec = spring<Float>(dampingRatio = 0.72f, stiffness = 520f)
+                coroutineScope {
+                    launch {
+                        bobScale.snapTo(1f)
+                        bobScale.animateTo(0.975f, spec)
+                        bobScale.animateTo(1f, spec)
+                    }
+                    launch {
+                        bobOffsetYDp.snapTo(0f)
+                        bobOffsetYDp.animateTo(2f, spec)
+                        bobOffsetYDp.animateTo(0f, spec)
+                    }
+                }
+            }
+            // c) 设置→库 / 搜索件点击 / 返回等：不动
+            TabMotion.NONE -> Unit
+        }
+    }
 
     GlasmioNavigationBarWithTrailingItem(
         items = tabItems,
@@ -176,10 +408,119 @@ private fun GlasmioBottomBar(
         onSelected = { key ->
             if (key == RouteKey.SEARCH) onSearchClick() else onRouteSelected(key)
         },
-        onExpand = { /* 无滚动收展交互，保持展开态 */ },
+        onExpand = onCompactExpand,
         compactProgress = compactProgress,
-        modifier = modifier,
+        onItemBoundsChanged = onItemBoundsChanged,
+        modifier = modifier.graphicsLayer {
+            scaleX = bobScale.value
+            scaleY = bobScale.value
+            translationY = bobOffsetYDp.value.dp.toPx()
+            // pivot 取整体约 40% 宽处 ≈ 主胶囊中心（搜索件同缩但位移最小）
+            transformOrigin = TransformOrigin(pivotFractionX = 0.4f, pivotFractionY = 0.5f)
+        },
         detachTrailingItem = true,
         iconOverrides = iconOverrides,
     )
+}
+
+/**
+ * 系统动画开关（开发者选项 / 无障碍"动画时长缩放"= 0）时直接落终态，不播放弹性动效。
+ * Compose 的 spring 默认已尊重 MotionDurationScale，这里显式再判一次更稳。
+ */
+@Composable
+private fun rememberAnimationsEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) != 0f
+        }.getOrDefault(true)
+    }
+}
+
+/**
+ * 紧凑胶囊定位槽：与 GlasmioFloatingSearch 的搜索框**共用同一底边基线**。
+ *
+ * 从 GlasmioFloatingSearch 源码（GlasmioFloatingSearch.kt / GlasmioPageSafeArea.kt）复刻：
+ * 搜索框底部 inset = max(navigationBars ∪ displayCutout, 20dp[PortraitLayoutSideMargin],
+ * ime + 8dp)。搜索框直接以该 inset 做 toolbarPadding 底距；本槽用等价的 windowInsetsPadding
+ * 包住胶囊 → 键盘弹起时胶囊随 IME 上浮与搜索框并排同水平线，收起时一起回落（insets 动画同步）。
+ * 水平：左缘 16dp；宽度由 SearchCompactCapsule 按内容自适应并回传测量值。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchCompactCapsuleSlot(
+    visible: Boolean,
+    tab: BottomTab,
+    onClick: () -> Unit,
+    onWidthChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val imeInsets = WindowInsets.ime
+    val baselineInsets = WindowInsets.navigationBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Bottom)
+        .union(WindowInsets(bottom = 20.dp)) // GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
+        .union(imeInsets.add(WindowInsets(bottom = 8.dp)))
+        .only(WindowInsetsSides.Bottom)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier
+            .windowInsetsPadding(baselineInsets)
+            .padding(start = 16.dp),
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(150)),
+    ) {
+        SearchCompactCapsule(
+            tab = tab,
+            onClick = onClick,
+            modifier = Modifier.onGloballyPositioned { onWidthChanged(it.size.width) },
+        )
+    }
+}
+
+/**
+ * 搜索态左侧紧凑胶囊（当前选中的库）：Glasmio 玻璃材质（GlassSurface · RegularSmall），
+ * 44dp 高、22dp 圆角，图标+文字 accent 色；点击收起搜索。
+ *
+ * 背景：Glasmio 原生 compact 形态（compactProgress → 主栏收拢）在我们的
+ * detachTrailingItem + BottomNavigationContact 组合下真机不绘制（tags 已淡出但胶囊不可见），
+ * 故搜索激活时底栏整体淡出，由本胶囊顶上——材质与展开态底栏同源（同为 Glasmio 玻璃），
+ * 位置由 SearchCompactCapsuleSlot 与搜索框同基线定位（左 16dp、随 IME 上浮）。
+ */
+@Composable
+private fun SearchCompactCapsule(
+    tab: BottomTab,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = QuewanTheme.colors
+    GlassSurface(
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(22.dp),
+        material = NavigationGlassMaterial.RegularSmall,
+        contentAlignment = Alignment.Center,
+        onClick = onClick,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = tab.icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = colors.accent,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = tab.label,
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                color = colors.accent,
+            )
+        }
+    }
 }

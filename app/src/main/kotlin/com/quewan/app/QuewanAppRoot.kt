@@ -79,6 +79,18 @@ internal fun bottomTabForRoute(route: String?): BottomTab? = when (route) {
 /** 底栏主胶囊可对应的顶层三库路由集合。 */
 private val TopLevelTabRoutes = setOf(RouteKey.BOOKSHELF, RouteKey.AUDIO, RouteKey.VIDEO)
 
+/** 底栏切库弹性动效类型（由点击瞬间状态决定，随 motionEventId 下发给 Glasmio 底栏播放）。 */
+enum class TabMotion {
+    /** 不播放（搜索件点击、设置→库、重复点击当前 tab、系统返回等）。 */
+    NONE,
+
+    /** 三库互切 · 落地轻弹：scale 1→0.975→1、translationY 0→+2dp→0，Spring(0.72, 520)。 */
+    LANDING,
+
+    /** 搜索→库 · 弹入：scale 0.93→1（spring 过冲一次）、translationY +4dp→0，Spring(0.68, 420)。 */
+    POP_IN,
+}
+
 /**
  * 底栏选中态状态机（两引擎共用，点击即定选中 + 导航中屏蔽中间帧）。
  *
@@ -106,6 +118,19 @@ internal class BottomBarSelectionState(
     var pendingTarget: String? by mutableStateOf<String?>(null)
         private set
 
+    /** 本次点击应播的底栏动效类型（与 [motionEventId] 成对写入）。 */
+    var pendingMotion: TabMotion by mutableStateOf(TabMotion.NONE)
+        private set
+
+    /**
+     * 动效事件 id（单调递增）：Glasmio 底栏以它为 LaunchedEffect key 触发/打断弹性动效。
+     * 用递增 id 而非一次性布尔标记：key(searchExitEpoch) 重建出的新实例内部
+     * lastHandledId 从 0 开始，仍能识别到"来了新事件"并补播 POP_IN；
+     * 已播过的事件不会因重组重播（id <= lastHandled 直接跳过）。
+     */
+    var motionEventId: Int by mutableStateOf(0)
+        private set
+
     /**
      * "离开搜索页进库"重置纪元：仅在 `selectedKey == SEARCH` 时点 tab 递增。
      * Glasmio 底栏在 Compose 侧以 `key(searchExitEpoch)` 包裹——纪元变化即整体重建
@@ -116,16 +141,35 @@ internal class BottomBarSelectionState(
     var searchExitEpoch: Int by mutableStateOf(0)
         private set
 
-    /** 点击三库 tab：先定目标（透镜一次到位），再关覆盖页 + 标准 tab 导航。 */
+    /** 点击三库 tab：先定目标（透镜一次到位 + 播放对应弹性动效），再关覆盖页 + 标准 tab 导航。 */
     fun onTabClick(route: String) {
-        // 搜索页 → 库：递增纪元重置底栏运动状态（防止弹簧从搜索前旧中心扫过中间 tab）
-        if (selectedKey == RouteKey.SEARCH) searchExitEpoch++
+        val prevKey = selectedKey
+        val topRoute = navController.currentBackStackEntry?.destination?.route
+        val motion = when {
+            // 搜索 → 库：弹入 + 重置纪元（key 重建底栏，透镜首帧即目标库）
+            prevKey == RouteKey.SEARCH -> {
+                searchExitEpoch++
+                TabMotion.POP_IN
+            }
+            // 设置页 → 库 / 重复点当前 tab：不加动效（设置页保留连续滑动）
+            topRoute == RouteKey.SETTINGS || prevKey == route -> TabMotion.NONE
+            // 三库互切：落地轻弹
+            prevKey in TopLevelTabRoutes -> TabMotion.LANDING
+            else -> TabMotion.NONE
+        }
+        pendingMotion = motion
+        motionEventId++
         pendingTarget = route
         selectedKey = route
         navigateToTab(navController, route)
     }
 
-    /** 点击搜索钮：已在搜索页则直接返回（狂点不叠栈、不触发重复转场）。 */
+    /**
+     * 点击搜索钮：已在搜索页则直接返回（狂点不叠栈、不触发重复转场）。
+     *
+     * 仅 Backdrop 版使用（跳 SEARCH 路由）；Glasmio 版搜索改为底栏就地展开
+     * （GlasmioFloatingSearch，不跳路由），不走本方法。
+     */
     fun onSearchClick() {
         val topRoute = navController.currentBackStackEntry?.destination?.route
         if (topRoute == RouteKey.SEARCH) return
