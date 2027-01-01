@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,6 +37,7 @@ import com.quewan.core.common.ServiceRegistry
 import com.quewan.core.model.RouteKey
 import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.BottomTab
+import com.quewan.core.ui.theme.QuewanTheme
 
 /**
  * Glasmio 引擎根结构（正式方案 · MeiloX 同款玻璃；默认引擎）。
@@ -58,10 +61,10 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
 
     // 与 Backdrop 版一致：沉浸式路由隐藏底栏
     val showBottomBar = !RouteKey.isImmersiveRoute(currentRoute)
-    // 有效选中 key：顶层三库=当前库；搜索页=搜索件（trailing item key）；
-    // 设置页等二级页=来源库（记住最近停留的顶层库）。永不传空串，
-    // 修复传入 "" 导致 Glasmio 选中态/透镜状态机失步、液态效果突现消失的 bug。
-    val effectiveSelectedKey = rememberEffectiveSelectedRoute(currentRoute)
+    // 选中态状态机（与 Backdrop 版共用同一套逻辑）：
+    // 点击瞬间即定 selectedKey（透镜一次到位），导航中间帧不参与同步，
+    // 设置页保持来源库高亮；永不传空串。
+    val bottomBarState = rememberBottomBarSelectionState(navController, currentRoute)
 
     // 聚合注册表收集各 feature 初始化器（ServiceLoader，运行时发现，无 feature 类 import）
     val featureInitializers = remember { ServiceRegistry.loadFeatureInitializers() }
@@ -70,12 +73,19 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
             sampledContent = { _ ->
-                QuewanNavHost(
-                    navController = navController,
-                    settingsRepository = settingsRepository,
-                    featureInitializers = featureInitializers,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // 采样层补不透明底色：转场瞬间页面尚未完全覆盖时不许露黑底
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(QuewanTheme.colors.background),
+                ) {
+                    QuewanNavHost(
+                        navController = navController,
+                        settingsRepository = settingsRepository,
+                        featureInitializers = featureInitializers,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             },
             overlayContent = { _ ->
                 // 悬浮玻璃底栏：仅顶层路由显示，沉浸式页自动隐藏
@@ -88,11 +98,9 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                     exit = fadeOut() + slideOutVertically { it },
                 ) {
                     GlasmioBottomBar(
-                        selectedKey = effectiveSelectedKey,
-                        onRouteSelected = { route -> navigateToTab(navController, route) },
-                        onSearchClick = {
-                            navController.navigate(RouteKey.SEARCH) { launchSingleTop = true }
-                        },
+                        selectedKey = bottomBarState.selectedKey,
+                        onRouteSelected = { route -> bottomBarState.onTabClick(route) },
+                        onSearchClick = { bottomBarState.onSearchClick() },
                         // 距左右屏缘 16dp、距底部安全区 8dp（与 Backdrop 版规范对齐）
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     )
@@ -107,7 +115,7 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
  *
  * - detachTrailingItem = true：搜索件始终为独立 icon-only 玻璃胶囊（MeiloX 悬浮搜索同款）；
  * - compactProgress 固定 0f：quewan 无可折叠滚动头，保持展开态；
- * - [selectedKey] 必为 items 或 trailingItem 的合法 key（由 rememberEffectiveSelectedRoute 保证），
+ * - [selectedKey] 必为 items 或 trailingItem 的合法 key（由 BottomBarSelectionState 保证），
  *   绝不传空串——Glasmio 内部按 key 匹配选中项与透镜状态机，未知 key 会导致选中态失步；
  *   Glasmio 对"selectedKey 不在 items（=搜索页选中 trailing item）"有 hasSelection 守卫，
  *   主胶囊无选中、搜索件转 accent，属预期；

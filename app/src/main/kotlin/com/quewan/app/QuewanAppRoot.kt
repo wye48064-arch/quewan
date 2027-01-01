@@ -2,6 +2,7 @@ package com.quewan.app
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,12 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,26 +80,99 @@ internal fun bottomTabForRoute(route: String?): BottomTab? = when (route) {
 private val TopLevelTabRoutes = setOf(RouteKey.BOOKSHELF, RouteKey.AUDIO, RouteKey.VIDEO)
 
 /**
- * 计算底栏"有效选中路由"（两引擎共用，修复选中态失步 / 液态透镜突现消失）：
- * - 顶层三库路由：本就是当前库，直接选中；
- * - 搜索页：选中搜索件（trailing item，key 即 RouteKey.SEARCH）；
- * - 设置页及其它二级页：保持来源库高亮（记住最近一次停留的顶层库），绝不传空串/null。
+ * 底栏选中态状态机（两引擎共用，点击即定选中 + 导航中屏蔽中间帧）。
  *
- * lastTabRoute 用 rememberSaveable 存活于配置变更与进程重建（仅根组件重建时重置）。
+ * 为什么不再用"纯路由派生 selectedKey"：点击 tab 时 navigateToTab 先 popBackStack
+ * 关覆盖页、再 navigate 目标库，两调用间 currentRoute 会短暂回到栈底书库——若
+ * selectedKey 跟随派生，透镜会先动画到书库（左侧）再滑向目标库，肉眼表现为
+ * "从左边闪一下再滑到音库/影库"。改为显式状态：
+ * - 点击瞬间：selectedKey 直接定为目标，透镜一次到位；
+ * - pendingTarget 非空期间：忽略路由中间帧（不改 selectedKey）；
+ * - 路由落位到目标 / 无 pending 的真实落位（系统返回等）：才同步 selectedKey。
+ *
+ * pendingTarget 兜底：若导航被拒导致落到了非 tab/search/settings 的其它二级页，
+ * 清 pending 防止长期滞留吞掉后续路由同步。
+ */
+@Stable
+internal class BottomBarSelectionState(
+    private val navController: NavHostController,
+    initialSelectedKey: String,
+) {
+    /** 底栏当前选中 key：三库路由 / RouteKey.SEARCH（搜索件）/ 其它保持来源值。 */
+    var selectedKey: String by mutableStateOf(initialSelectedKey)
+        private set
+
+    /** 点击后待落位的目标路由；非空期间路由中间帧不参与 selectedKey 同步。 */
+    var pendingTarget: String? by mutableStateOf<String?>(null)
+        private set
+
+    /** 点击三库 tab：先定目标（透镜一次到位），再关覆盖页 + 标准 tab 导航。 */
+    fun onTabClick(route: String) {
+        pendingTarget = route
+        selectedKey = route
+        navigateToTab(navController, route)
+    }
+
+    /** 点击搜索钮：已在搜索页则直接返回（狂点不叠栈、不触发重复转场）。 */
+    fun onSearchClick() {
+        val topRoute = navController.currentBackStackEntry?.destination?.route
+        if (topRoute == RouteKey.SEARCH) return
+        pendingTarget = RouteKey.SEARCH
+        selectedKey = RouteKey.SEARCH
+        navController.navigate(RouteKey.SEARCH) { launchSingleTop = true }
+    }
+
+    /** 路由变化回调：区分"导航中间帧"与"真实落位"。 */
+    fun onRouteChanged(currentRoute: String?) {
+        val target = pendingTarget
+        if (target != null) {
+            when {
+                // 导航到位：清 pending（目标即当前选中，无需再同步）
+                currentRoute == target -> pendingTarget = null
+                // 中间帧（pop 回栈底 tab / 覆盖页）：忽略，不动 selectedKey
+                currentRoute == null ||
+                    currentRoute in TopLevelTabRoutes ||
+                    currentRoute == RouteKey.SEARCH ||
+                    currentRoute == RouteKey.SETTINGS -> Unit
+                // 落在其它二级页：导航未命中目标，清 pending 防滞留
+                else -> pendingTarget = null
+            }
+            return
+        }
+        // 无 pending 的真实落位（系统返回 / 二级页返回 / 首次进入等）
+        when {
+            currentRoute != null && currentRoute in TopLevelTabRoutes -> selectedKey = currentRoute
+            currentRoute == RouteKey.SEARCH -> selectedKey = RouteKey.SEARCH
+            // SETTINGS 及其它二级页：保持当前选中（来源库 / 搜索件高亮）
+            else -> Unit
+        }
+    }
+}
+
+/**
+ * 创建并驱动 [BottomBarSelectionState]（两引擎根组件共用）：
+ * 初值按首次落位路由推导（进程重建/深链进入也能拿到合理高亮），
+ * 路由每次变化交给状态机判定中间帧还是真实落位。
  */
 @Composable
-internal fun rememberEffectiveSelectedRoute(currentRoute: String?): String {
-    var lastTabRoute by rememberSaveable { mutableStateOf(RouteKey.BOOKSHELF) }
-    LaunchedEffect(currentRoute) {
-        val route = currentRoute
-        if (route != null && route in TopLevelTabRoutes) lastTabRoute = route
+internal fun rememberBottomBarSelectionState(
+    navController: NavHostController,
+    currentRoute: String?,
+): BottomBarSelectionState {
+    val state = remember(navController) {
+        val initial = when {
+            currentRoute != null && currentRoute in TopLevelTabRoutes -> currentRoute
+            currentRoute == RouteKey.SEARCH -> RouteKey.SEARCH
+            else -> RouteKey.BOOKSHELF
+        }
+        BottomBarSelectionState(navController, initial)
     }
-    val route = currentRoute
-    return when {
-        route != null && route in TopLevelTabRoutes -> route
-        route == RouteKey.SEARCH -> RouteKey.SEARCH
-        else -> lastTabRoute
+    // 同时以 pendingTarget 为 key：点击"当前已选中的 tab"时 currentRoute 不变，
+    // 仅靠 currentRoute 做 key 不会重跑 effect，pending 会滞留
+    LaunchedEffect(currentRoute, state.pendingTarget) {
+        state.onRouteChanged(currentRoute)
     }
+    return state
 }
 
 /**
@@ -132,10 +206,10 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
 
     // 底栏显隐扩展点：沉浸式路由（阅读/播放页，前缀由 core-model.RouteKey 维护）隐藏底栏
     val showBottomBar = !RouteKey.isImmersiveRoute(currentRoute)
-    // 选中态取"有效选中路由"：设置页等二级页保持来源库高亮，不再传 null /
-    // 避免底栏选中态与当前库失步（见 rememberEffectiveSelectedRoute）
-    val effectiveSelectedRoute = rememberEffectiveSelectedRoute(currentRoute)
-    val selectedTab = bottomTabForRoute(effectiveSelectedRoute)
+    // 选中态状态机（两引擎共用）：点击即定选中 + 导航中屏蔽中间帧，
+    // 设置页保持来源库高亮，再也不传 null/空串（见 BottomBarSelectionState）
+    val bottomBarState = rememberBottomBarSelectionState(navController, currentRoute)
+    val selectedTab = bottomTabForRoute(bottomBarState.selectedKey)
 
     // 聚合注册表收集各 feature 初始化器（ServiceLoader，运行时发现，无 feature 类 import）
     val featureInitializers = remember { ServiceRegistry.loadFeatureInitializers() }
@@ -175,17 +249,20 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
             QuewanBottomBar(
                 backdrop = backdrop,
                 selectedTab = selectedTab,
-                onTabSelected = { tab -> navigateToTab(navController, tab.route) },
-                onSearchClick = {
-                    navController.navigate(RouteKey.SEARCH) { launchSingleTop = true }
-                },
-                isSearchSelected = effectiveSelectedRoute == RouteKey.SEARCH,
+                onTabSelected = { tab -> bottomBarState.onTabClick(tab.route) },
+                onSearchClick = { bottomBarState.onSearchClick() },
+                isSearchSelected = bottomBarState.selectedKey == RouteKey.SEARCH,
             )
         }
     }
 }
 
-/** 两引擎共享的内容层：注册 feature 路由图 + 搜索/设置页。app 不 import 任何 feature 类。 */
+/**
+ * 两引擎共享的内容层：注册 feature 路由图 + 搜索/设置页。app 不 import 任何 feature 类。
+ *
+ * 转场统一为轻量淡入淡出（120ms）：默认滑动/共享轴转场在大面积内容重采样
+ * （Glasmio 双层录制 / Backdrop layerBackdrop）时容易闪黑帧，fade 最短路径最稳。
+ */
 @Composable
 internal fun QuewanNavHost(
     navController: NavHostController,
@@ -197,6 +274,10 @@ internal fun QuewanNavHost(
         navController = navController,
         startDestination = RouteKey.BOOKSHELF,
         modifier = modifier,
+        enterTransition = { fadeIn(animationSpec = tween(120)) },
+        exitTransition = { fadeOut(animationSpec = tween(120)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(120)) },
+        popExitTransition = { fadeOut(animationSpec = tween(120)) },
     ) {
         // 逐个回调 feature 的 NavGraphBuilder 扩展，注册各自路由图
         // 注意：buildGraph 是"成员扩展函数"，需 with(initializer) 同时提供
