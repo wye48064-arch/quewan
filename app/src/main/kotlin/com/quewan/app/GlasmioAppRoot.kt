@@ -97,9 +97,9 @@ import kotlinx.coroutines.launch
  *   材质/折射/选中透镜/按压形变全部由 Glasmio 内部渲染；
  * - 搜索改为 MeiloX / iOS 26 式"底栏就地变搜索框"（拆解表 §4/§5）：
  *   点搜索件置 searchActive，同一 [rememberGlasmioSearchTransition] 时钟 p 驱动：
- *   ①p 0→0.45 主胶囊向左底锚缩放 1→0.70；②p 0.45→0.70 alpha→0 并交棒 48dp 搜索圆钮
- *   （仅当前库图标、底线同基线，左弹出）；③搜索条 48dp（覆盖 iconButtonSize）铺满；
- *   搜索态几何（21:02 版）：圆钮 48 左距 28 / 搜索条 48 右距 18 / 间隙 12 / 整行底距 2dp（下行 6）；
+ *   搜索收缩改为松果（SONG）双弹簧：横向 spring(.96,1080) 先收窄、纵向 spring(.96,240) 滞后
+ *   变矮（真几何以底边左锚 scale 近似），收成左侧 48dp 圆钮后交棒（alpha smoothstep .70→.95）；
+ *   关闭反向（横向 480 / 纵向 960）；底距 8→2dp 随纵向位移；
  * - 滚动最小化（拆解表 §4/§5）：整条底栏 0.86× + 下沉 5dp（底边锚定、alpha 恒 1），
  *   自控 spring（stiffness 380 / damping 30），上滑或点缩小的底栏恢复；
  * - 搜索与滚动互斥（searchActive 时滚动状态机 enabled=false）；无路由跳变；
@@ -169,6 +169,8 @@ fun GlasmioAppRoot(
     // 搜索圆钮（48dp）实测宽度（px）：搜索条左侧让位量动态计算，保证恒定 12dp 间隙；
     // 未测量前（搜索圆钮尚未入场）用设计尺寸 SearchBubbleSize 兜底，避免让位量首帧跳变
     var compactCapsuleWidthPx by remember { mutableIntStateOf(0) }
+    // 常态底栏整行实测宽度（px）：松果收缩 targetScaleX = 48dp / 行宽（真几何插值用 scale 近似）
+    var barRowWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     // GlasmioFloatingSearch 内部 sideMargin：键盘弹起 8dp / 收起 20dp（源 floatingSearchSideMargin）
     val imeBottomPx = WindowInsets.ime.getBottom(density)
@@ -202,18 +204,60 @@ fun GlasmioAppRoot(
         searchFieldSideMargin - fieldRightCompensation).coerceAtLeast(0.dp)
 
     GlasmioTheme {
-        // 共享过渡时钟（Glasmio 内置 spring ζ=1, k=195 ≈0.45s，无法参数化，记录为库侧限制）：
-        // p=0 普通底栏 → p=1 搜索态；底栏侧全部用 p 重新映射到 §5 的 0.30s 观感区间
+        // 共享过渡时钟（Glasmio 内置 spring ζ=1, k=195 ≈0.45s，驱动 FloatingSearch 搜索条自身）
         val searchTransition = rememberGlasmioSearchTransition(searchActive)
         val searchProgress: State<Float> = searchTransition.progressState
-        // 搜索圆钮组合门控：主胶囊缩放段结束后（p > SearchBarShrinkEnd=0.45）才组合圆钮
-        val showSearchBubble by remember(searchProgress) {
-            derivedStateOf { searchProgress.value > SearchBarShrinkEnd }
+
+        // 松果（SONG）双弹簧收缩（SongChromeScrollMotion 同参）：
+        // 横向 spring(ζ .96, k 1080 打开 / 480 关闭)——横向先收；
+        // 纵向 spring(ζ .96, k 240 打开 / 960 关闭)——纵向明显滞后；
+        // 阻尼≈临界、无过冲；Animatable 绘制层读值零重组，且自动尊重系统动画关闭。
+        val hProgress = remember { Animatable(if (searchActive) 1f else 0f) }
+        val vProgress = remember { Animatable(if (searchActive) 1f else 0f) }
+        LaunchedEffect(searchActive) {
+            coroutineScope {
+                launch {
+                    hProgress.animateTo(
+                        targetValue = if (searchActive) 1f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = SearchCollapseDamping,
+                            stiffness = if (searchActive) {
+                                SearchCollapseHStiffnessOpen
+                            } else {
+                                SearchCollapseHStiffnessClose
+                            },
+                            visibilityThreshold = 0.0015f,
+                        ),
+                    )
+                }
+                launch {
+                    vProgress.animateTo(
+                        targetValue = if (searchActive) 1f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = SearchCollapseDamping,
+                            stiffness = if (searchActive) {
+                                SearchCollapseVStiffnessOpen
+                            } else {
+                                SearchCollapseVStiffnessClose
+                            },
+                            visibilityThreshold = 0.0015f,
+                        ),
+                    )
+                }
+            }
         }
-        // 底栏不可见期（p > SearchBarFadeEnd=0.70，alpha 已归 0）：屏蔽其点击，
-        // 避免点到"隐形的三标签"；p 回落 ≤0.70 底栏可见即恢复可点
-        val barObscured by remember(searchProgress) {
-            derivedStateOf { searchProgress.value > SearchBarFadeEnd }
+        // 收缩合成进度 c = max(h, v)：绘制阶段读值；门控用 derived（仅跨阈值重组）
+        val searchShrinkProgress: State<Float> = remember(hProgress, vProgress) {
+            derivedStateOf { maxOf(hProgress.value, vProgress.value) }
+        }
+        // 圆钮在收缩收尾段接管（c > 0.55 才组合；b=smoothstep(c, .55, 1)）
+        val showSearchBubble by remember(searchShrinkProgress) {
+            derivedStateOf { searchShrinkProgress.value > SearchBubbleHandoffStart }
+        }
+        // 交棒淡出段（c > 0.70，底栏 alpha 开始 0.70→0.95 smoothstep 淡出）：
+        // 屏蔽其点击，避免点到"隐形的三标签"；c 回落 ≤0.70 底栏恢复可点
+        val barObscured by remember(searchShrinkProgress) {
+            derivedStateOf { searchShrinkProgress.value > SearchBarFadeStart }
         }
 
         GlasmioBackdropHost(
@@ -238,10 +282,10 @@ fun GlasmioAppRoot(
             },
             overlayContent = { _ ->
                 // 1) 悬浮玻璃底栏（位于浮动搜索层之下）：仅顶层路由显示，沉浸式页自动隐藏。
-                //    拆解表 §4/§5 两套变换都在下方 graphicsLayer：
-                //    搜索展开（p 0→1）= 缩放（左底锚 1→0.70，p≤0.45）+ 淡出（0.45→0.70 交棒圆钮）；
+                //    拆解表 + 松果双弹簧：搜索收缩（h/v 两弹簧，底边左锚，真缩放，
+                //    终态=左侧 48dp 圆位后 smoothstep 交棒淡出）；
                 //    滚动最小化（q 0→1）= 整条 0.86× + 下沉 5dp（alpha 恒 1，不再消失换胶囊）。
-                //    底栏不可见期（searchActive || barObscured=p>0.70）消费指针屏蔽误触。
+                //    底栏不可见期（searchActive || barObscured=c>0.70）消费指针屏蔽误触。
                 AnimatedVisibility(
                     visible = showBottomBar,
                     modifier = Modifier
@@ -291,44 +335,59 @@ fun GlasmioAppRoot(
                             onItemBoundsChanged = { key, bounds ->
                                 if (key == RouteKey.SEARCH) searchSourceBounds = bounds
                             },
-                            // 距左右屏缘 16dp、距底部安全区 8dp（与 Backdrop 版规范对齐）
+                            // 距左右屏缘 16dp、距底部安全区 8dp（常态基线；搜索态由收缩位移接管）
                             modifier = Modifier
-                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                                .padding(
+                                    start = NormalRowSideInset,
+                                    end = NormalRowSideInset,
+                                    bottom = NormalRowBottom,
+                                )
+                                .onGloballyPositioned { barRowWidthPx = it.size.width }
                                 .graphicsLayer {
-                                    // 拆解表 §4/§5 两套变换，锚点一律底边（绝不绕中心浮空）：
-                                    // ① 搜索展开（p 0→1）：p 0→0.45 向左下锚缩 scale 1→0.70
-                                    //    （向左侧收成圆钮的过渡），0.45→0.70 alpha 1→0 交给圆钮接管；
-                                    // ② 滚动最小化（q 0→1）：整体 scale 1→0.86（=1-0.14q）且
-                                    //    下沉 5dp（translationY=+5dp·q），alpha 恒 1 不淡出；
-                                    // 两路互斥（searchActive 时滚动不触发），同帧按乘法叠加即可。
-                                    val p = searchProgress.value.coerceIn(0f, 1f)
+                                    // 松果（SONG）双弹簧收缩（底边左锚 (0,1)，真几何插值以 scale 近似）：
+                                    //  横向：scaleX → 1-(1-48dp/行宽)·h（横向快 1080，先收窄）
+                                    //  纵向：scaleY → 1-(1-48/58)·v（纵向慢 240，明显滞后变矮）
+                                    //  位移：左缘 16→28dp（+12dp·h）、底距 8→2dp（+6dp·v 下移）→
+                                    //        终态视觉正好落在左侧 48dp 圆钮位置
+                                    //  交棒：alpha 只在 c=max(h,v) 0.70→0.95 smoothstep 淡出
+                                    //  （收缩本体全程可见，仅最后 5% 交给真圆钮，不再"直接淡掉"）
+                                    //  滚动最小化叠乘：0.86×、下沉 5dp（与搜索互斥，同帧乘法叠加即可）
+                                    val h = hProgress.value.coerceIn(0f, 1f)
+                                    val v = vProgress.value.coerceIn(0f, 1f)
+                                    val c = maxOf(h, v)
                                     val q = scrollMinimizeQ.value.coerceIn(0f, 1f)
-                                    val searchScale =
-                                        1f - 0.30f * (p / SearchBarShrinkEnd).coerceIn(0f, 1f)
-                                    val searchAlpha = 1f - ((p - SearchBarShrinkEnd) /
-                                        (SearchBarFadeEnd - SearchBarShrinkEnd)).coerceIn(0f, 1f)
-                                    val scrollScale = 1f - 0.14f * q
-                                    scaleX = searchScale * scrollScale
-                                    scaleY = searchScale * scrollScale
-                                    translationY = 5.dp.toPx() * q
-                                    alpha = searchAlpha
-                                    // 搜索：左底锚（向左侧收拢）；滚动：中底锚（向下沉、底部对齐）
+                                    val rowW = barRowWidthPx.toFloat()
+                                    val targetSX = if (rowW > SearchBubbleSize.toPx()) {
+                                        SearchBubbleSize.toPx() / rowW
+                                    } else {
+                                        0.15f
+                                    }
+                                    val targetSY = SearchBubbleSize.toPx() /
+                                        BottomBarRowHeight.toPx()
+                                    scaleX = (1f - (1f - targetSX) * h) * (1f - 0.14f * q)
+                                    scaleY = (1f - (1f - targetSY) * v) * (1f - 0.14f * q)
+                                    translationX =
+                                        (SearchBubbleLeftInset - NormalRowSideInset).toPx() * h
+                                    translationY =
+                                        (NormalRowBottom - SearchRowBottom).toPx() * v +
+                                            5.dp.toPx() * q
+                                    alpha = 1f - smoothstep(c, SearchBarFadeStart, SearchBarFadeEnd)
+                                    // 搜索：左底锚（收向左下目标位）；滚动：中底锚（下沉、底部对齐）
                                     transformOrigin =
-                                        if (p > 0f) TransformOrigin(0f, 1f) else TransformOrigin(0.5f, 1f)
+                                        if (c > 0f) TransformOrigin(0f, 1f) else TransformOrigin(0.5f, 1f)
                                 },
                         )
                     }
                 }
 
                 // 2) 搜索态左侧圆钮（拆解表新版：48dp、距屏左 28dp、仅当前选中项图标（内 scale 0.86）、
-                //    accent 色、玻璃圆）：
-                //    由主胶囊缩放段之后接棒（p 0.45→0.70 从左弹出落位：alpha 0→1、
-                //    scale 0.80→1、translationX −10dp→0，底线锚定 (0.5,1)；
-                //    p≤0.45 不组合不拦截触摸）。底边与搜索条同一基线（IME 避让由 Slot 承担）。
-                //    onClick：搜索态 → 收起搜索恢复三标签（滚动最小化不再走圆钮，故 else 分支仅防御）。
+                //    accent 色、玻璃圆）：松果式"收缩收尾接管"——
+                //    门控 c=max(h,v)>0.55 组合；b=smoothstep(c,.55,1)；alpha=b；
+                //    scale=lerp(0.86,1,b)；translationX=0（位置即收缩终点，不再弹入）；底边锚 (0.5,1)。
+                //    底边与搜索条同一基线（IME 避让由 Slot 承担）。点击收起搜索恢复三标签。
                 SearchCompactCapsuleSlot(
                     visible = showSearchBubble,
-                    progressState = searchProgress,
+                    progressState = searchShrinkProgress,
                     tab = bottomTabForRoute(bottomBarState.selectedKey) ?: BottomTab.BOOKSHELF,
                     onClick = {
                         if (searchActive) collapseSearch() else scrollNavState.expand()
@@ -422,11 +481,11 @@ fun GlasmioAppRoot(
  * Glasmio 版底栏：导航胶囊（书库/音库/影库）+ 独立 trailing 搜索件。
  *
  * - detachTrailingItem = true：搜索件始终为独立 icon-only 玻璃胶囊（MeiloX 悬浮搜索同款）；
- * - [compactProgress] 固定传恒 0 的展开态：底栏行自身不收缩，搜索态由调用方做
- *   "左底锚缩放 1→0.70 + 交棒 48dp 圆钮"（拆解表 §5），滚动最小化由调用方做
- *   "整条 0.86× + 下沉 5dp（底边锚定）"（拆解表 §4）——实测 Glasmio 原生 compact 形态在
- *   detachTrailingItem + BottomNavigationContact 组合下真机不绘制
- *   （FullTabContent 已按 compactState 淡出、但紧凑胶囊不可见），故不走原生收拢路径；
+ * - [compactProgress] 固定传恒 0 的展开态：底栏行自身不收缩，搜索收缩由调用方做
+ *   "松果双弹簧收缩 + smoothstep 交棒 48dp 圆钮"（详见 SearchCollapseDamping 常量注释），
+ *   滚动最小化由调用方做 "整条 0.86× + 下沉 5dp（底边锚定）"（拆解表 §4）——
+ *   实测 Glasmio 原生 compact 形态在 detachTrailingItem + BottomNavigationContact 组合下
+ *   真机不绘制（FullTabContent 已按 compactState 淡出、但紧凑胶囊不可见），故不走原生收拢路径；
  * - [selectedKey] 必为 items 或 trailingItem 的合法 key（由 BottomBarSelectionState 保证），
  *   绝不传空串——Glasmio 内部按 key 匹配选中项与透镜状态机，未知 key 会导致选中态失步；
  * - tabItems / searchItem / iconOverrides 全部 remember 固化：
@@ -576,19 +635,31 @@ private fun rememberAnimationsEnabled(): Boolean {
 }
 
 /**
- * 搜索展开（拆解表 §4/§5，p = searchTransition.progressState.value，0=普通底栏，1=搜索态）。
+ * 搜索收缩：松果 SONG 双弹簧方案（SongChromeScrollMotion 同参，替换旧的 p 分段方案）。
  *
- * - [0, 0.45] 主胶囊向左底锚缩放 scale 1→0.70（向左侧收、底线齐平）；
- * - [0.45, 0.70] 主胶囊 alpha 1→0，同时 48dp 搜索圆钮从左弹出接棒
- *   （alpha 0→1、scale 0.80→1、translationX −10dp→0，底线锚定）；
- * - [0.70, 1] 搜索条铺满（GlasmioFloatingSearch 自身进度，库内实现不改）。
- *
- * 滚动最小化走另一路（拆解表 §4/§5，scrollMinimizeQ 0→1，自控 spring 380/30）：
- * 底栏整条 scale 1→0.86 + translationY +5dp（下沉）、alpha 恒 1，底边锚定 (0.5, 1)。
- * 两路互斥（searchActive 时滚动状态机 enabled=false），不叠加。
+ * - 横向 h：打开 spring(ζ .96, k 1080) / 关闭 spring(ζ .96, k 480) —— 横向先收；
+ * - 纵向 v：打开 spring(ζ .96, k 240) / 关闭 spring(ζ .96, k 960) —— 纵向明显滞后；
+ *   阻尼≈临界、无过冲，收缩单调。
+ * - 几何（底边左锚 (0,1)）：scaleX 1→48dp/行宽（h）、scaleY 1→48/58（v）、
+ *   tx +12dp·h（左缘 16→28）、ty +6dp·v（底距 8→2）→ 终态视觉=左侧 48dp 圆位；
+ * - 内容过渡用 smoothstep：底栏 alpha = 1 - smoothstep(c, .70, .95)（c=max(h,v)），
+ *   圆钮接棒 b = smoothstep(c, .55, 1)（scale 0.86→1、alpha 0→1、tx=0）。
+ * - 搜索条本体仍由 GlasmioFloatingSearch（右锚向左展开，库内进度不可参数化）。
  */
-private const val SearchBarShrinkEnd = 0.45f // 主胶囊缩放段终点（scale 1→0.70，左底锚）
-private const val SearchBarFadeEnd = 0.70f   // 主胶囊 alpha 归 0 点；圆钮入场同步结束
+private const val SearchCollapseDamping = 0.96f
+private const val SearchCollapseHStiffnessOpen = 1080f
+private const val SearchCollapseHStiffnessClose = 480f
+private const val SearchCollapseVStiffnessOpen = 240f
+private const val SearchCollapseVStiffnessClose = 960f
+private const val SearchBarFadeStart = 0.70f       // 交棒淡出开始（smoothstep 0.70→0.95）
+private const val SearchBarFadeEnd = 0.95f
+private const val SearchBubbleHandoffStart = 0.55f // 圆钮接管门控与入场起点
+
+/** 松果 chromeSmoothPhase 同款：smoothstep((v-start)/(end-start))，收敛到 [0,1]。 */
+private fun smoothstep(v: Float, start: Float, end: Float): Float {
+    val t = ((v - start) / (end - start)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
 
 /**
  * 拆解表新版（21:02）搜索态几何：
@@ -606,6 +677,7 @@ private val SearchBarGap = 12.dp
 private val NormalRowBottom = 8.dp
 private val SearchRowBottom = 2.dp
 private val SearchRowDrop = NormalRowBottom - SearchRowBottom // 6dp 下行
+private val NormalRowSideInset = 16.dp                       // 常态底栏左右边距（收缩前左缘）
 
 /**
  * Glasmio 竖屏底栏行高度（NavigationBarSurfaceHeight = 58dp）。
@@ -622,17 +694,17 @@ internal val BottomAccessoryCornerRadius = 24.dp
 
 /**
  * 搜索圆钮定位槽：与 GlasmioFloatingSearch 的搜索条**共用同一底边基线**，
- * 并按搜索展开的时间轴 [SearchBarShrinkEnd, SearchBarFadeEnd] 做"从左弹出落位"入场。
+ * 并按松果式接管曲线（c=max(h,v) 0.55→1）淡入落位（位置即收缩终点，不再弹入）。
  *
  * 基线来自 GlasmioFloatingSearch 源码（GlasmioFloatingSearch.kt / GlasmioPageSafeArea.kt）：
  * 搜索框底部 inset = max(navigationBars ∪ displayCutout, 20dp[PortraitLayoutSideMargin],
  * ime + 8dp)。搜索框直接以该 inset 做 toolbarPadding 底距；本槽用等价的 windowInsetsPadding
  * 包住圆钮 → 键盘弹起时圆钮随 IME 上浮与搜索条并排同水平线，收起时一起回落。
  *
- * 动效（全部在 graphicsLayer 绘制块里读 p，帧内零重组；[visible] 由外层
- * derivedStateOf(p > SearchBarShrinkEnd) 提供，只在跨阈值时重组）：
- * b = ((p-0.45)/0.25).coerceIn(0,1)；alpha = b；scale = 0.80+0.20b；
- * translationX = -10dp·(1-b)；transformOrigin = (0.5, 1) 底线锚定。
+ * 动效（全部在 graphicsLayer 绘制块里读 c，帧内零重组；[visible] 由外层
+ * derivedStateOf(c > SearchBubbleHandoffStart=0.55) 提供，只在跨阈值时重组）：
+ * b = smoothstep(c, .55, 1)；alpha = b；scale = lerp(0.86, 1, b)；translationX = 0；
+ * transformOrigin = (0.5, 1) 底线锚定。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -663,15 +735,15 @@ private fun SearchCompactCapsuleSlot(
                 .padding(start = SearchBubbleLeftInset)
                 .onGloballyPositioned { onWidthChanged(it.size.width) }
                 .graphicsLayer {
-                    // 圆钮接棒段：p 0.45→0.70，从左弹出落位；反向收起时同公式自然反演
-                    val b = ((progressState.value - SearchBarShrinkEnd) /
-                        (SearchBarFadeEnd - SearchBarShrinkEnd)).coerceIn(0f, 1f)
+                    // 圆钮接手段（松果式）：c=max(h,v) 0.55→1，b=smoothstep(c,.55,1)；
+                    // alpha=b；scale=lerp(0.86,1,b)（圆内图标 0.86 感起步）；
+                    // translationX=0（位置就是收缩终点）；底线锚定 (0.5,1)
+                    val b = smoothstep(progressState.value, SearchBubbleHandoffStart, 1f)
                     alpha = b
-                    val s = 0.80f + 0.20f * b
+                    val s = 0.86f + 0.14f * b
                     scaleX = s
                     scaleY = s
-                    translationX = -(10.dp.toPx()) * (1f - b)
-                    transformOrigin = TransformOrigin(0.5f, 1f) // 底线锚定
+                    transformOrigin = TransformOrigin(0.5f, 1f)
                 },
         )
     }
