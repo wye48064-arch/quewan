@@ -20,6 +20,7 @@ dependencies {
     // 原版用 submodule 里的 rhino-1.7.14.jar，此处改用 Maven org.mozilla:rhino
     api(libs.mozilla.rhino)
     implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.okhttp)
+    // 仅 RhinoClassShutter 用到 okio；避免 okhttp 的 AAR 清单把 INTERNET 权限合并进 app（Step 2 书源联网时再显式引入 okhttp + 声明 INTERNET）
+    implementation(libs.okio)
     implementation(libs.androidx.collection)
 }
