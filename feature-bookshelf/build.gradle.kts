@@ -29,6 +29,8 @@ dependencies {
     implementation(project(":core-model"))
     implementation(project(":core-common"))
     implementation(project(":core-ui"))
+    // S2-2 书库内核：txt/epub 解析（纯 Kotlin，JVM 可单测）
+    implementation(project(":core-book"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.quewan.core.book.BookFormat
+import com.quewan.core.book.EpubParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,10 +87,21 @@ class BookRepository private constructor(private val context: Context) {
                 return@withLock ImportResult.Failed(originalName, e.message ?: "复制失败")
             }
 
+            // S2-2：epub 落盘后顺手解析元信息（书名/作者），解析失败不影响导入；
+            // 大文件（>8MB）跳过解析，避免整本拉进堆；书名仍为空时退回文件名清洗值。txt 不做额外解析。
+            val parsedMeta = if (format == BookFormat.EPUB && target.length() <= META_PARSE_MAX_BYTES) {
+                runCatching { EpubParser.parseMetadata(target.readBytes()) }.getOrNull()
+            } else {
+                null
+            }
+            val parsedTitle = parsedMeta?.title?.takeIf { it.isNotBlank() }
+            val parsedAuthor = parsedMeta?.author?.takeIf { it.isNotBlank() }.orEmpty()
+
             val now = System.currentTimeMillis()
             val book = Book(
                 id = id,
-                title = title,
+                title = parsedTitle ?: title,
+                author = parsedAuthor,
                 format = format,
                 fileName = storedName,
                 originalName = originalName,
@@ -109,13 +122,36 @@ class BookRepository private constructor(private val context: Context) {
     suspend fun delete(bookId: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val book = _books.value.firstOrNull { it.id == bookId } ?: return@withLock
-            File(filesDir, book.fileName).delete()
+            bookFile(book).delete()
             val updated = _books.value.filterNot { it.id == bookId }
             if (persist(updated)) {
                 _books.value = updated
             }
         }
     }
+
+    /**
+     * 元信息回填（S2-2）：仅当传入值非空且与现值不同才更新并落盘。
+     * 场景：详情页解析出真实书名/作者后，把书架条目从「文件名清洗值」纠正为真书名。
+     */
+    suspend fun updateMetadata(bookId: String, title: String? = null, author: String? = null) {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val current = _books.value.firstOrNull { it.id == bookId } ?: return@withLock
+                val newTitle = title?.takeIf { it.isNotBlank() }?.takeIf { it != current.title } ?: current.title
+                val newAuthor = author?.takeIf { it.isNotBlank() }?.takeIf { it != current.author } ?: current.author
+                if (newTitle == current.title && newAuthor == current.author) return@withLock
+                val updatedBook = current.copy(title = newTitle, author = newAuthor)
+                val updated = _books.value.map { if (it.id == bookId) updatedBook else it }
+                if (persist(updated)) {
+                    _books.value = updated
+                }
+            }
+        }
+    }
+
+    /** 本地文件句柄（供详情页 / 阅读器读取并解析）。 */
+    fun bookFile(book: Book): File = File(filesDir, book.fileName)
 
     // ---------------------------------------------------------------- 索引读写
 
@@ -226,6 +262,9 @@ class BookRepository private constructor(private val context: Context) {
     }
 
     companion object {
+        /** 导入时 epub 元信息解析上限：超过 8MB 跳过解析（书名沿用文件名清洗值）。 */
+        private const val META_PARSE_MAX_BYTES = 8L * 1024 * 1024
+
         fun create(context: Context): BookRepository = BookRepository(context.applicationContext)
     }
 }

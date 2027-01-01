@@ -361,24 +361,22 @@ internal fun QuewanNavHost(
  * tab 点击导航：回到栈底并恢复状态（两引擎共用语义）。
  *
  * 关键约束（S2 回归修复"设置页/搜索页被恢复覆栈"）：
- * 搜索页 / 设置页是全局覆盖页，**不允许被存入任何 tab 的保存栈**。
+ * 搜索页 / 设置页 / 书籍详情（`book/{bookId}`）等**二级页**都是全局覆盖页，
+ * **不允许被存入任何 tab 的保存栈**。
  * 原实现直接走 `popUpTo(start){saveState=true}`，会把"书库→设置"整条栈存进书库 tab
- * 的恢复槽，之后点回书库时 restoreState 把它整条恢复出来 → 落到设置页；
+ * 的恢复槽，之后点回书库时 restoreState 把它整条恢复出来 → 落到设置页（或书籍详情页）；
  * 且恢复过程中 currentRoute 与底栏 selectedKey 过渡失配 → 出现"双蓝残留"。
  *
- * 修复方式：先逐层 popBackStack 把栈顶所有覆盖页（search/settings，含
- * search→settings 这类叠加链）关掉且不保存，再执行标准 tab 导航；
- * 切 tab 永远落到目标库库首页，覆盖页状态不残留、透镜从当前库直接滑向目标库。
+ * 修复方式：先逐层 popBackStack 把栈顶所有非顶层三库页面（search / settings /
+ * `book/{bookId}` 详情等二级页，含叠加链）关掉且不保存，再执行标准 tab 导航；
+ * 切 tab 永远落到目标库库首页，二级页状态不残留、透镜从当前库直接滑向目标库。
  */
 internal fun navigateToTab(navController: NavHostController, route: String) {
-    // 逐层关闭栈顶覆盖页（popBackStack 同步更新 currentBackStackEntry，可循环判定）
+    // 栈顶不是顶层三库路由就逐层 pop（popBackStack 同步更新 currentBackStackEntry，可循环判定）
     while (true) {
         val topRoute = navController.currentBackStackEntry?.destination?.route
-        if (topRoute == RouteKey.SEARCH || topRoute == RouteKey.SETTINGS) {
-            if (!navController.popBackStack()) break
-        } else {
-            break
-        }
+        if (topRoute == null || topRoute in TopLevelTabRoutes) break
+        if (!navController.popBackStack()) break
     }
     navController.navigate(route) {
         popUpTo(navController.graph.findStartDestination().id) { saveState = true }

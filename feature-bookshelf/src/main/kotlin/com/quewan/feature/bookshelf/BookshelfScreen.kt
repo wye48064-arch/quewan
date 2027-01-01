@@ -64,13 +64,11 @@ import androidx.compose.ui.unit.sp
 import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.theme.QuewanTheme
 import com.quewan.feature.bookshelf.data.Book
-import com.quewan.feature.bookshelf.data.BookFormat
 import com.quewan.feature.bookshelf.data.BookshelfRepositoryProvider
 import com.quewan.feature.bookshelf.data.ImportResult
 import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 书架排序方式。 */
@@ -84,10 +82,11 @@ enum class ShelfSort(val label: String) {
  * 书库页（S2-1）：书架 + 本地导入（SAF 文件选择器，epub / txt）+ 排序 + 进度徽标 + 删除。
  *
  * 内容区为纯色基底（玻璃只做悬浮层）；滚动状态登记到 [PageScrollBus]，
- * 复用 S1 的 Glasmio 底栏滚动收缩。阅读器 / 详情页在后续迭代接入（S2-2 / S2-3）。
+ * 复用 S1 的 Glasmio 底栏滚动收缩。点击封面进入 [BookDetailScreen]（S2-2，路由 `book/{bookId}`）；
+ * 阅读器在后续迭代接入（S2-3）。
  */
 @Composable
-fun BookshelfScreen(onOpenSettings: () -> Unit) {
+fun BookshelfScreen(onOpenSettings: () -> Unit, onOpenBook: (String) -> Unit) {
     val colors = QuewanTheme.colors
     val context = LocalContext.current
     val repository = remember(context) { BookshelfRepositoryProvider.get(context) }
@@ -182,9 +181,7 @@ fun BookshelfScreen(onOpenSettings: () -> Unit) {
             } else {
                 BookGrid(
                     books = sortedBooks,
-                    onBookClick = { book ->
-                        Toast.makeText(context, "《${book.title}》阅读器将在 S2-3 接入", Toast.LENGTH_SHORT).show()
-                    },
+                    onBookClick = { book -> onOpenBook(book.id) },
                     onBookLongClick = { book -> pendingDelete = book },
                 )
                 // 给悬浮底栏留出让位（底栏约 64dp 高 + 底部手势条 + 呼吸间距）
@@ -341,20 +338,7 @@ private fun BookGrid(
     }
 }
 
-/** 封面渐变配色（低饱和彩色 → 底栏玻璃可折射出颜色；墨色保证封面字可读）。 */
-private data class CoverPalette(val gradient: List<Color>, val ink: Color)
-
-private val coverPalettes = listOf(
-    CoverPalette(listOf(Color(0xFFB9CCE8), Color(0xFFDCE7F5)), Color(0xFF23364D)),
-    CoverPalette(listOf(Color(0xFFD5C3E9), Color(0xFFEFE1F0)), Color(0xFF3F2D55)),
-    CoverPalette(listOf(Color(0xFFBFDCCF), Color(0xFFE4F1EA)), Color(0xFF214438)),
-    CoverPalette(listOf(Color(0xFFF0D3B2), Color(0xFFF8E9D6)), Color(0xFF5A3A1A)),
-    CoverPalette(listOf(Color(0xFFF2C6C6), Color(0xFFF9E3E3)), Color(0xFF5C2626)),
-    CoverPalette(listOf(Color(0xFFC3D3EE), Color(0xFFE6ECF9)), Color(0xFF22375E)),
-)
-
-private fun coverPalette(seed: String): CoverPalette =
-    coverPalettes[abs(seed.hashCode()) % coverPalettes.size]
+/** 封面渐变配色见 [BookshelfStyle.kt]（书架与详情页共用，S2-2 提取）。 */
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

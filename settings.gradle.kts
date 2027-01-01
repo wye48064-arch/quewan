@@ -35,6 +35,8 @@ include(":core-model")
 include(":core-common")
 include(":core-ui")
 include(":core-storage")
+// 书库纯 Kotlin 内核（txt/epub 解析；无 Android 依赖，JVM 可单测）
+include(":core-book")
 
 // feature 模块（彼此零依赖，仅依赖 core-*）
 include(":feature-bookshelf")
