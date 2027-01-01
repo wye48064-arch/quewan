@@ -6,6 +6,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import io.legado.app.R
+import io.legado.app.help.config.AppConfig
 import kotlinx.parcelize.Parcelize
 
 @Suppress("ConstPropertyName")
@@ -52,7 +53,13 @@ data class BookGroup(
         }
     }
 
-    // 1A-1: getRealBookSort() 依赖 AppConfig.bookshelfSort，随 AppConfig 在 1A-2 恢复
+    fun getRealBookSort(): Int {
+        if (bookSort < 0) {
+            return AppConfig.bookshelfSort
+        }
+        return bookSort
+    }
+
 
     override fun hashCode(): Int {
         return groupId.hashCode()

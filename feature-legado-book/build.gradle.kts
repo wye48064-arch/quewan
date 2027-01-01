@@ -10,7 +10,11 @@ plugins {
 android {
     namespace = "io.legado.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
-    defaultConfig { minSdk = 26 }
+    defaultConfig {
+        minSdk = 26
+        // legado-new 的 AppConfig.getPrefUserAgent() 会拼 BuildConfig.Cronet_Main_Version（本项目无 Cronet，给占位常量）
+        buildConfigField("String", "Cronet_Main_Version", "\"120.0.0.0\"")
+    }
     buildFeatures {
         viewBinding = true
         // dataBinding 已实测可用，但 legado-new 实测 0 处使用，不需要，故不开启
@@ -42,6 +46,12 @@ dependencies {
     implementation(libs.splitties.appctx)
     implementation(libs.androidx.lifecycle.livedata.core)
     implementation(libs.kotlinx.coroutines.core)
+    // 1A-2 解析面：jsoup（EpubFile/EncodingDetect）、commons-text（StringEscapeUtils）、
+    // documentfile（LocalBook/BookHelp 的 SAF 文件）、splitties-systemservices（FileDocExtensions downloadManager）
+    implementation(libs.jsoup)
+    implementation(libs.commons.text)
+    implementation(libs.androidx.documentfile)
+    implementation(libs.splitties.systemservices)
     implementation(project(":modules:book"))
     implementation(project(":modules:rhino"))
     implementation(platform(libs.androidx.compose.bom))

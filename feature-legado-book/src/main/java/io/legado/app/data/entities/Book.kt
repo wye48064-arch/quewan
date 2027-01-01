@@ -10,11 +10,17 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookType
+import io.legado.app.help.book.getFolderNameNoCache
+import io.legado.app.help.book.isEpub
+import io.legado.app.help.book.isImage
+import io.legado.app.help.book.simulatedTotalChapterNum
+import io.legado.app.help.config.AppConfig
 import io.legado.app.data.appDb
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
+import kotlin.math.max
 import java.nio.charset.Charset
 import java.time.LocalDate
 
@@ -155,6 +161,8 @@ data class Book(
 
     fun getRealAuthor() = author.replace(AppPattern.authorRegex, "")
 
+    fun getUnreadChapterNum() = max(simulatedTotalChapterNum() - durChapterIndex - 1, 0)
+
 
     fun getDisplayCover() = if (customCoverUrl.isNullOrEmpty()) coverUrl else customCoverUrl
 
@@ -191,6 +199,18 @@ data class Book(
         config.useReplaceRule = useReplaceRule
     }
 
+    fun getUseReplaceRule(): Boolean {
+        val useReplaceRule = config.useReplaceRule
+        if (useReplaceRule != null) {
+            return useReplaceRule
+        }
+        //图片类书源 epub本地 默认关闭净化
+        if (isImage || isEpub) {
+            return false
+        }
+        return AppConfig.replaceEnableDefault
+    }
+
     fun setReSegment(reSegment: Boolean) {
         config.reSegment = reSegment
     }
@@ -202,6 +222,8 @@ data class Book(
     fun setPageAnim(pageAnim: Int?) {
         config.pageAnim = pageAnim
     }
+
+    // TODO(1B): getPageAnim() 依赖 ReadBookConfig.pageAnim，随阅读器排版配置一起恢复
 
     fun setImageStyle(imageStyle: String?) {
         config.imageStyle = imageStyle
@@ -312,6 +334,15 @@ data class Book(
 
     fun removeDelTag(tag: Long) {
         config.delTag = config.delTag and tag.inv()
+    }
+
+    fun getFolderName(): String {
+        folderName?.let {
+            return it
+        }
+        //防止书名过长,只取9位
+        folderName = getFolderNameNoCache()
+        return folderName!!
     }
 
     fun toSearchBook() = SearchBook(

@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Ignore
 import androidx.room.Index
+import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.appDb
 import io.legado.app.model.analyzeRule.RuleDataInterface
@@ -104,6 +105,33 @@ data class BookChapter(
 
     fun primaryStr(): String {
         return bookUrl + url
+    }
+
+    fun getDisplayTitle(
+        replaceRules: List<ReplaceRule>? = null,
+        useReplace: Boolean = true,
+        chineseConvert: Boolean = true,
+    ): String {
+        var displayTitle = title.replace(AppPattern.rnRegex, "")
+        // TODO(1B): chineseConvert 分支依赖 ChineseUtils（com.github.liuyueyi.quick-transfer，jitpack），暂跳过
+        if (useReplace && replaceRules != null) kotlin.run {
+            replaceRules.forEach { item ->
+                if (item.pattern.isNotEmpty()) {
+                    try {
+                        // TODO(1B): 正则超时替换（utils/RegexExtensions.replace + Rhino）恢复后改回
+                        if (!item.isRegex) {
+                            val mDisplayTitle = displayTitle.replace(item.pattern, item.replacement)
+                            if (mDisplayTitle.isNotBlank()) {
+                                displayTitle = mDisplayTitle
+                            }
+                        }
+                    } catch (e: Exception) {
+                        AppLog.put("${item.name}替换出错\n替换内容\n${displayTitle}", e)
+                    }
+                }
+            }
+        }
+        return displayTitle
     }
 
     private fun ensureTitleMD5Init() {

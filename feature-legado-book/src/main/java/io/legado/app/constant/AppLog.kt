@@ -2,6 +2,7 @@ package io.legado.app.constant
 
 import android.util.Log
 import io.legado.app.BuildConfig
+import io.legado.app.help.config.AppConfig
 
 object AppLog {
 
@@ -33,6 +34,12 @@ object AppLog {
         if (BuildConfig.DEBUG) {
             val stackTrace = Thread.currentThread().stackTrace
             Log.e(stackTrace[3].className, message, throwable)
+        }
+    }
+
+    fun putDebug(message: String?, throwable: Throwable? = null) {
+        if (AppConfig.recordLog) {
+            put(message, throwable)
         }
     }
 

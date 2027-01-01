@@ -28,6 +28,10 @@ collection = "1.5.0"
 # Step 1A-1 数据层新增（全部 Maven Central / Google，不加 jitpack）
 gson = "2.13.2"
 splitties = "3.0.0"
+# Step 1A-2 解析面新增（版本对齐 legado-new；jsoup 勿升级）
+jsoup = "1.16.2"
+commonsText = "1.13.1"
+documentfile = "1.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -64,6 +68,11 @@ gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 # splitties 3.x 的 android 变体由 module metadata 解析（splitties-appctx → splitties-appctx-android）
 splitties-appctx = { group = "com.louiscad.splitties", name = "splitties-appctx", version.ref = "splitties" }
 androidx-lifecycle-livedata-core = { group = "androidx.lifecycle", name = "lifecycle-livedata-core", version.ref = "lifecycle" }
+# ===== S2 Step 1 解析面（1A-2 引入）=====
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+commons-text = { group = "org.apache.commons", name = "commons-text", version.ref = "commonsText" }
+androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
+splitties-systemservices = { group = "com.louiscad.splitties", name = "splitties-systemservices", version.ref = "splitties" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

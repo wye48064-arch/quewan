@@ -11,4 +11,8 @@
     <string name="intro_show">Description:%s</string>
     <string name="intro_show_null">Description: no introduction</string>
     <string name="replace_rule_invalid">Pattern rule is empty or does not conform the regex specification.</string>
+    <!-- 1A-2 解析面新增（原文摘自 legado-new values/strings.xml） -->
+    <string name="chapter_list_empty">Chapters is empty</string>
+    <string name="unsupport_archivefile_entry">Cannot find supported files in archive</string>
+    <string name="no_books_dir">There is no book save location set!</string>
 </resources>
