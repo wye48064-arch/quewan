@@ -1,6 +1,7 @@
 // quewan —— 书影音聚合 S1 框架壳
 // 隔离编译说明：如需删除某个 feature 模块单独编译，
-// 1) 注释掉下方对应 include 行；2) 注释掉 app/build.gradle.kts 中对应依赖行。
+// 1) 注释掉下方对应 include 行；2) 注释掉 app/build.gradle.kts 中对应依赖行；
+// 3) 注释掉 app/src/main/resources/META-INF/services/com.quewan.core.common.FeatureInitializer 中对应行。
 // app 壳只 import core-* 与 java.util.ServiceLoader，不 import 任何 feature 类，
 // 因此删除 feature 模块不影响 app 与其余 core 模块编译。
 
