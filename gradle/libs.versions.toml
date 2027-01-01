@@ -25,6 +25,9 @@ rhino = "1.8.1"
 okio = "3.16.4"
 coroutines = "1.11.0"
 collection = "1.5.0"
+# Step 1A-1 数据层新增（全部 Maven Central / Google，不加 jitpack）
+gson = "2.13.2"
+splitties = "3.0.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -56,6 +59,11 @@ androidx-collection = { group = "androidx.collection", name = "collection", vers
 mozilla-rhino = { group = "org.mozilla", name = "rhino", version.ref = "rhino" }
 okio = { group = "com.squareup.okio", name = "okio", version.ref = "okio" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+# ===== S2 Step 1 数据层（1A-1 引入）=====
+gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
+# splitties 3.x 的 android 变体由 module metadata 解析（splitties-appctx → splitties-appctx-android）
+splitties-appctx = { group = "com.louiscad.splitties", name = "splitties-appctx", version.ref = "splitties" }
+androidx-lifecycle-livedata-core = { group = "androidx.lifecycle", name = "lifecycle-livedata-core", version.ref = "lifecycle" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -1,0 +1,44 @@
+package io.legado.app.constant
+
+import android.util.Log
+import io.legado.app.BuildConfig
+
+object AppLog {
+
+    private val mLogs = arrayListOf<Triple<Long, String, Throwable?>>()
+
+    val logs get() = mLogs.toList()
+
+    @Synchronized
+    fun put(message: String?, throwable: Throwable? = null, toast: Boolean = false) {
+        message ?: return
+        // 1A-1: toast / LogUtils 未搬（依赖 ContextExtensions/LogUtils），先只走 Log.e
+        if (mLogs.size > 100) {
+            mLogs.removeLastOrNull()
+        }
+        mLogs.add(0, Triple(System.currentTimeMillis(), message, throwable))
+        if (BuildConfig.DEBUG) {
+            val stackTrace = Thread.currentThread().stackTrace
+            Log.e(stackTrace[3].className, message, throwable)
+        }
+    }
+
+    @Synchronized
+    fun putNotSave(message: String?, throwable: Throwable? = null, toast: Boolean = false) {
+        message ?: return
+        if (mLogs.size > 100) {
+            mLogs.removeLastOrNull()
+        }
+        mLogs.add(0, Triple(System.currentTimeMillis(), message, throwable))
+        if (BuildConfig.DEBUG) {
+            val stackTrace = Thread.currentThread().stackTrace
+            Log.e(stackTrace[3].className, message, throwable)
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        mLogs.clear()
+    }
+
+}

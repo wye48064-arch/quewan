@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
     <application>
-        <activity
-            android:name="io.legado.app.spike.SpikeActivity"
-            android:exported="false"
-            android:theme="@style/Theme.LegadoSpike" />
+        <!-- S2 Step 1A-1：数据层初始化入口（feature 自带，不改 app 壳）。
+             onCreate 里注入 appCtx + 后台预热 appDb（建库/建表/book_groups 初始数据），日志 tag=LegadoStep1 -->
+        <provider
+            android:name="io.legado.app.compat.LegadoInitProvider"
+            android:authorities="${applicationId}.legado-init"
+            android:exported="false" />
     </application>
 </manifest>

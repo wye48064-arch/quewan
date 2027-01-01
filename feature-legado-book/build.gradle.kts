@@ -1,9 +1,10 @@
-// S2 Step 0 spike：验证 AGP 9.5.3 内置 Kotlin + KSP + Room / viewBinding / AppCompat / legado 库模块依赖
-// namespace 必须保持 io.legado.app（legado-new 源码根包名，不得改为 com.quewan.*）
+// S2 Step 1：legado 复刻模块（namespace 固定 io.legado.app，与 legado-new 源码根包名一致，不得改成 com.quewan.*）
+// 1A-1 起：数据层（9 entity / 9 dao + Room v1）+ LegadoInitProvider 建库；Step 0 spike 已清掉
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
+    id("org.jetbrains.kotlin.plugin.parcelize")
 }
 
 android {
@@ -12,7 +13,7 @@ android {
     defaultConfig { minSdk = 26 }
     buildFeatures {
         viewBinding = true
-        // dataBinding 已加测通过（AGP 9.5.3 可用），但 legado-new 实测 0 处使用，Step 1 不需要，故不开启
+        // dataBinding 已实测可用，但 legado-new 实测 0 处使用，不需要，故不开启
         buildConfig = true
         compose = true
     }
@@ -35,6 +36,12 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+    // 1A-1 数据层新增：gson（Book/BookChapter variable 的 Gson 字段）、splitties-appctx（appCtx 注入）、
+    // lifecycle-livedata-core（BookGroupDao.show 返回 LiveData）、coroutines（Dao 返回 Flow）
+    implementation(libs.gson)
+    implementation(libs.splitties.appctx)
+    implementation(libs.androidx.lifecycle.livedata.core)
+    implementation(libs.kotlinx.coroutines.core)
     implementation(project(":modules:book"))
     implementation(project(":modules:rhino"))
     implementation(platform(libs.androidx.compose.bom))

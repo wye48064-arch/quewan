@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- S2 Step 1A-1：只搬数据层（entity/dao）编译直接用到的 10 条 string，条目摘自 legado-new values/strings.xml（原文照搬） -->
+<resources>
+    <string name="all">All</string>
+    <string name="audio">Audio</string>
+    <string name="local">Local</string>
+    <string name="net_no_group">Network ungrouped</string>
+    <string name="local_no_group">Local ungrouped</string>
+    <string name="update_book_fail">Update failed</string>
+    <string name="video">视频</string>
+    <string name="intro_show">Description:%s</string>
+    <string name="intro_show_null">Description: no introduction</string>
+    <string name="replace_rule_invalid">Pattern rule is empty or does not conform the regex specification.</string>
+</resources>
