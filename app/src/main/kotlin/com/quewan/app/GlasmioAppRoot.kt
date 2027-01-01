@@ -4,7 +4,6 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -40,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,9 +92,9 @@ import kotlinx.coroutines.launch
  * - 底栏用 [GlasmioNavigationBarWithTrailingItem]（导航胶囊 + 独立 trailing 搜索件），
  *   材质/折射/选中透镜/按压形变全部由 Glasmio 内部渲染；
  * - 搜索改为 MeiloX / iOS 26 式"底栏就地变搜索框"：点搜索件置 searchActive，
- *   同一 [rememberGlasmioSearchTransition] 时钟驱动：底栏淡出（sample 同款 alpha/scale）
- *   + 左侧自绘紧凑胶囊（当前库常显，Glasmio GlassSurface 同源材质）
- *   + [GlasmioFloatingSearch] 自搜索件位置向左展开成全宽输入框，无路由跳变；
+ *   同一 [rememberGlasmioSearchTransition] 时钟 p 驱动三段接力（不叠影）：
+ *   ①p 0→0.30 底栏向左收拢淡出；②p 0.30→0.70 左侧紧凑胶囊（当前库）从左弹出落位；
+ *   ③p 0.70→1 搜索框 [GlasmioFloatingSearch] 铺满；反向收起自然反演，无路由跳变；
  * - 三 tab 用现有 material 图标经 iconOverrides 注入（不依赖 SF Symbols 字形命名猜测）；
  * - 引擎可用性：仅 API 31+ 由 [QuewanAppRoot] 分流进入，31 以下自动回落 Backdrop 版；
  * - 主题融合：外层仍是 QuewanTheme（自有页面 token 不变），GlasmioTheme 只包裹
@@ -145,8 +145,14 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
         .coerceAtLeast(0.dp)
 
     GlasmioTheme {
-        // 共享过渡时钟（spring ζ=1, k=195 ≈ 0.45s）：底栏 compactProgress 与浮动搜索框同曲线衔接
+        // 共享过渡时钟（spring ζ=1, k=195 ≈ 0.45s）：p=0 普通底栏 → p=1 搜索态
         val searchTransition = rememberGlasmioSearchTransition(searchActive)
+        // 三段接力（见 SearchBarCollapseEnd 等常量注释）：
+        // 阶段 B/C 才组合紧凑胶囊（p>0.30）；derivedStateOf 只在跨阈值时触发重组，
+        // 帧内 alpha/scale/translation 在 graphicsLayer 绘制块里读 p，不重组
+        val showCompactCapsule by remember(searchTransition) {
+            derivedStateOf { searchTransition.progressState.value > CompactCapsuleEnterStart }
+        }
 
         GlasmioBackdropHost(
             modifier = Modifier.fillMaxSize(),
@@ -167,12 +173,10 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
             },
             overlayContent = { _ ->
                 // 1) 悬浮玻璃底栏（位于浮动搜索层之下）：仅顶层路由显示，沉浸式页自动隐藏。
-                //    搜索时按 Glasmio sample 同款方式淡出（alpha 1→0、scale→0.92、右下 pivot，
-                //    绘制阶段读 progressState 不触发重组）；搜索期间屏蔽其点击
-                //    （Initial 阶段消费指针，避免淡出后的不可见底栏仍可被点到）。
-                //    compactProgress 保持恒 0：Glasmio 原生 compact 形态与 detachTrailingItem
-                //    组合下真机未绘制（tabs 已按 compactState 淡出、但紧凑胶囊不可见），
-                //    紧凑胶囊改由下方自绘（GlassSurface，材质同源）。
+                //    搜索过渡"三段接力"第 1 段（p 0→0.30）：底栏向左收拢（左缘为轴）并淡出——
+                //    比旧版整段 alpha=1-p 提前退场，给胶囊让出画面时段，消除叠影；
+                //    绘制阶段读 progressState 不触发重组；搜索期间消费指针屏蔽点击
+                //    （避免搜索态下点原底栏区跳页）。
                 AnimatedVisibility(
                     visible = showBottomBar,
                     modifier = Modifier
@@ -218,26 +222,27 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                             modifier = Modifier
                                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                                 .graphicsLayer {
-                                    // 搜索淡出（sample 同款）：alpha 1→0、scale 1→0.92、pivot 右下
+                                    // 阶段 A（p 0→0.30）：底栏向左收拢并淡出（轴=左缘中点，
+                                    // scaleX 1→0.65、scaleY 1→0.92），0.30 前 alpha 归 0；
+                                    // p>0.30 的 scale 为不可见终值残量，收起时同曲线反演
                                     val p = searchTransition.progressState.value.coerceIn(0f, 1f)
-                                    alpha = 1f - p
-                                    val s = 1f - 0.08f * p
-                                    scaleX = s
-                                    scaleY = s
-                                    transformOrigin = TransformOrigin(1f, 1f)
+                                    alpha = 1f - (p / SearchBarCollapseEnd).coerceIn(0f, 1f)
+                                    scaleX = 1f - 0.35f * p
+                                    scaleY = 1f - 0.08f * p
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
                                 },
                         )
                     }
                 }
 
-                // 2) 搜索态左侧紧凑胶囊（显示当前选中的库，accent 图标+文字）：
-                //    定位与 GlasmioFloatingSearch 的搜索框底边**完全同一基线**：
-                //    max(navigationBars∪displayCutout, 20dp[库内 PortaitLayoutSideMargin], ime+8dp)
-                //    —— 键盘弹起时随 IME 上浮与搜索框并排，收起时回落，全程水平对齐不闪
-                //    （由 SearchCompactCapsuleSlot 用 windowInsetsPadding 实现）。
-                //    高度 44dp、左缘 16dp、点击收起搜索；宽度实测回传用于动态计算搜索框让位。
+                // 2) 搜索态左侧紧凑胶囊（当前选中的库，accent 图标+文字）：
+                //    三段接力第 2 段（p 0.30→0.70）：从左弹出落位（alpha 0→1、scale 0.80→1、
+                //    translationX −10dp→0），p≤0.30 不组合不拦截触摸；收起时 0.70→0.30 先退场，
+                //    底栏再于 0.30→0 归位 → 任何时刻主要只存在一个形态。
+                //    定位与搜索框共用底边基线（IME 避让见 SearchCompactCapsuleSlot）。
                 SearchCompactCapsuleSlot(
-                    visible = searchActive,
+                    visible = showCompactCapsule,
+                    progressState = searchTransition.progressState,
                     tab = bottomTabForRoute(bottomBarState.selectedKey) ?: BottomTab.BOOKSHELF,
                     onClick = collapseSearch,
                     onWidthChanged = { compactCapsuleWidthPx = it },
@@ -442,18 +447,35 @@ private fun rememberAnimationsEnabled(): Boolean {
 }
 
 /**
- * 紧凑胶囊定位槽：与 GlasmioFloatingSearch 的搜索框**共用同一底边基线**。
+ * 搜索过渡三段接力阈值（p = searchTransition.progressState.value，0=普通底栏，1=搜索态）。
+ * 单向（展开）分时段接力；反向（收起）自然反演，无两层同时在场的叠影：
+ * - 阶段 A [0, 0.30]：三标签底栏向左收拢（左缘为轴）并淡出，alpha 在 0.30 归 0；
+ * - 阶段 B [0.30, 0.70]：左侧紧凑胶囊从左弹出落位（本文件 SearchCompactCapsuleSlot）；
+ * - 阶段 C [0.70, 1.00]：搜索框（GlasmioFloatingSearch 自身进度，库内实现不改）完整铺开。
+ */
+private const val SearchBarCollapseEnd = 0.30f
+private const val CompactCapsuleEnterStart = 0.30f
+private const val CompactCapsuleEnterEnd = 0.70f
+
+/**
+ * 紧凑胶囊定位槽：与 GlasmioFloatingSearch 的搜索框**共用同一底边基线**，
+ * 并按三段接力的阶段 B（p 0.30→0.70）做"从左弹出落位"入场。
  *
- * 从 GlasmioFloatingSearch 源码（GlasmioFloatingSearch.kt / GlasmioPageSafeArea.kt）复刻：
+ * 基线来自 GlasmioFloatingSearch 源码（GlasmioFloatingSearch.kt / GlasmioPageSafeArea.kt）：
  * 搜索框底部 inset = max(navigationBars ∪ displayCutout, 20dp[PortraitLayoutSideMargin],
  * ime + 8dp)。搜索框直接以该 inset 做 toolbarPadding 底距；本槽用等价的 windowInsetsPadding
- * 包住胶囊 → 键盘弹起时胶囊随 IME 上浮与搜索框并排同水平线，收起时一起回落（insets 动画同步）。
- * 水平：左缘 16dp；宽度由 SearchCompactCapsule 按内容自适应并回传测量值。
+ * 包住胶囊 → 键盘弹起时胶囊随 IME 上浮与搜索框并排同水平线，收起时一起回落。
+ *
+ * 动效（全部在 graphicsLayer 绘制块里读 p，帧内零重组；[visible] 由外层
+ * derivedStateOf(p > CompactCapsuleEnterStart) 提供，只在跨阈值时重组）：
+ * alpha = ((p-0.30)/0.40).coerceIn(0,1)；scale = lerp(0.80, 1, 同值)；
+ * translationX = lerp(-10dp, 0, 同值)。p≤0.30 不组合、不拦截触摸。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchCompactCapsuleSlot(
     visible: Boolean,
+    progressState: State<Float>,
     tab: BottomTab,
     onClick: () -> Unit,
     onWidthChanged: (Int) -> Unit,
@@ -466,18 +488,25 @@ private fun SearchCompactCapsuleSlot(
         .union(WindowInsets(bottom = 20.dp)) // GlasmioAdaptiveNavigationDefaults.PortraitLayoutSideMargin
         .union(imeInsets.add(WindowInsets(bottom = 8.dp)))
         .only(WindowInsetsSides.Bottom)
-    AnimatedVisibility(
-        visible = visible,
-        modifier = modifier
-            .windowInsetsPadding(baselineInsets)
-            .padding(start = 16.dp),
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(150)),
-    ) {
+    if (visible) {
         SearchCompactCapsule(
             tab = tab,
             onClick = onClick,
-            modifier = Modifier.onGloballyPositioned { onWidthChanged(it.size.width) },
+            modifier = modifier
+                .windowInsetsPadding(baselineInsets)
+                .padding(start = 16.dp)
+                .onGloballyPositioned { onWidthChanged(it.size.width) }
+                .graphicsLayer {
+                    // 阶段 B：p 0.30→0.70，从左弹出落位；反向收起时同公式自然反演
+                    val b = ((progressState.value - CompactCapsuleEnterStart) /
+                        (CompactCapsuleEnterEnd - CompactCapsuleEnterStart)).coerceIn(0f, 1f)
+                    alpha = b
+                    val s = 0.80f + 0.20f * b
+                    scaleX = s
+                    scaleY = s
+                    translationX = -(10.dp.toPx()) * (1f - b)
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                },
         )
     }
 }
