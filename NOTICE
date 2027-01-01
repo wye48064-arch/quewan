@@ -3,14 +3,11 @@ quewan 第三方来源声明（NOTICE）
 
 本项目基于 GNU General Public License v3.0（GPL-3.0）发布（见 LICENSE）。
 
-1. Songguo-SONG（松果）
-   - 用途：底栏 dock 的几何收缩 / 双弹簧动效 / 内容淡出（移植并简化为
-     app/src/main/kotlin/com/quewan/app/songdock/SongDock.kt）
-   - 来源参考：app/src/main/java/com/songguomusic/app/ui/components/chrome/ 下
-     SongChromeBottomNavigation.kt、SongChromeNavigationLens.kt、SongChromeScrollMotion.kt
+1. Songguo-SONG（松果）——研究致谢（代码未在发布产物中保留）
+   - 说明：S2 期间曾参考其底栏 dock 动效（SongChromeBottomNavigation.kt /
+     SongChromeNavigationLens.kt / SongChromeScrollMotion.kt）做过一版移植实验，
+     最终定案改用 Glasmio 原生底栏（见 2），移植代码已全部移除，此处保留研究致谢。
    - 许可：GPL-3.0（与本项目兼容）
-   - 说明：版权归 Songguo-SONG 原作者所有；移植文件中保留了来源说明，
-     未移植的松果特性（AGSL 材质闭包等）以 Glasmio GlassSurface 替代，详见 SongDock.kt 头注释。
 
 2. Glasmio（io.github.neoruaa.glasmio）
    - 用途：液态玻璃渲染 / 浮动搜索（GlasmioBackdropHost、GlassSurface、GlasmioFloatingSearch）
