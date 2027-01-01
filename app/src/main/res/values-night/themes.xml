@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式窗口级底色 #0E0E12，与 QuewanTheme 深色 token 对齐 -->
+    <style name="Theme.Quewan" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/quewan_background</item>
+    </style>
+</resources>

@@ -1,0 +1,9 @@
+com.quewan.feature.video.feature-video-pngs-0 D:\Dev\Projects\quewan\feature-video\build\generated\res\pngs\debug
+com.quewan.feature.video.feature-video-updated_navigation_xml-1 D:\Dev\Projects\quewan\feature-video\build\generated\updated_navigation_xml\debug
+com.quewan.feature.video.feature-video-mergeDebugResources-2 D:\Dev\Projects\quewan\feature-video\build\intermediates\incremental\debug\mergeDebugResources\merged.dir
+com.quewan.feature.video.feature-video-mergeDebugResources-3 D:\Dev\Projects\quewan\feature-video\build\intermediates\incremental\debug\mergeDebugResources\stripped.dir
+com.quewan.feature.video.feature-video-debug-4 D:\Dev\Projects\quewan\feature-video\build\intermediates\merged_res\debug\mergeDebugResources
+com.quewan.feature.video.feature-video-debug-5 D:\Dev\Projects\quewan\feature-video\build\intermediates\packaged_res\debug\packageDebugResources
+com.quewan.feature.video.feature-video-debug-6 D:\Dev\Projects\quewan\feature-video\src\debug\res
+com.quewan.feature.video.feature-video-main-7 D:\Dev\Projects\quewan\feature-video\src\main\res
+gradleHome-0 D:\Dev\Cache\gradle

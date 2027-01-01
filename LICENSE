@@ -1,0 +1,12 @@
+quewan —— 书影音聚合（GPL-3.0 开源）
+
+本项目整体以 GNU General Public License v3.0（GPL-3.0-or-later）发布：
+- 任何基于本项目的二次分发须同样以 GPL-3.0 开源；
+- 完整许可文本见 https://www.gnu.org/licenses/gpl-3.0.txt（S2 之前补入全文）。
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+第三方组件致谢（均遵循其原始许可）：
+- Android Jetpack Compose / Material 3（Apache-2.0）
+- Kyant0/AndroidLiquidGlass —— 液态玻璃原语库 backdrop（Apache-2.0）
+- Kotlin / Gradle / DataStore / Navigation Compose（Apache-2.0）

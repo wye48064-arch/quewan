@@ -1,0 +1,3 @@
+com.quewan.app
+color quewan_background
+style Theme_Quewan
