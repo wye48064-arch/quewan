@@ -53,9 +53,9 @@ fun SettingsScreen(
     val colors = QuewanTheme.colors
     val scope = rememberCoroutineScope()
     val glassEnabled = GlassSwitch.isEnabled
-    // 引擎持久值：流驱动，写入后本页与整树同步重组
+    // 引擎持久值：流驱动，写入后本页与整树同步重组；initial 与仓库默认值一致（GLASMIO）
     val storedEngine by settingsRepository.glassEngineFlow
-        .collectAsState(initial = GlassEngine.BACKDROP.stored)
+        .collectAsState(initial = GlassEngine.GLASMIO.stored)
     val currentEngine = GlassEngine.fromStored(storedEngine)
 
     Column(

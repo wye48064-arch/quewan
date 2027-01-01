@@ -17,8 +17,8 @@ private val Context.quewanDataStore by preferencesDataStore(name = "quewan_setti
  * S2 扩展项（阅读偏好 / 播放进度 / 主题模式等）都在此类追加。
  *
  * 玻璃引擎值约定（字面量由 app 层枚举定义，此处只做透明存储）：
- * - "backdrop" = Kyant Backdrop 自研玻璃（默认）；
- * - "glasmio"  = Glasmio 对比版（仅 API 31+ 生效，app 层负责回落）。
+ * - "glasmio" = Glasmio 正式方案（默认；仅 API 31+ 生效，app 层负责低版本回落）；
+ * - "backdrop" = Kyant Backdrop 自研玻璃（低版本回退 / 对比用）。
  */
 class SettingsRepository(private val context: Context) {
 
@@ -30,9 +30,9 @@ class SettingsRepository(private val context: Context) {
         context.quewanDataStore.edit { prefs -> prefs[KEY_GLASS_ENABLED] = enabled }
     }
 
-    /** 玻璃引擎持久值（默认 backdrop）。 */
+    /** 玻璃引擎持久值（默认 glasmio；低版本由 app 层按 API 回落 backdrop）。 */
     val glassEngineFlow: Flow<String> =
-        context.quewanDataStore.data.map { prefs -> prefs[KEY_GLASS_ENGINE] ?: ENGINE_BACKDROP }
+        context.quewanDataStore.data.map { prefs -> prefs[KEY_GLASS_ENGINE] ?: ENGINE_GLASMIO }
 
     suspend fun setGlassEngine(engine: String) {
         context.quewanDataStore.edit { prefs -> prefs[KEY_GLASS_ENGINE] = engine }

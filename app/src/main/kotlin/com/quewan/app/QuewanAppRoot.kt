@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -38,8 +42,8 @@ import com.quewan.core.ui.theme.QuewanTheme
 /**
  * 玻璃引擎选择（设置页切换，DataStore 持久化，切换后整棵 UI 树按所选引擎重建）。
  *
- * - BACKDROP：Kyant Backdrop 自研玻璃（GlassSurface 统一输出与降级）；
- * - GLASMIO：Glasmio 对比版（MeiloX 同款玻璃；仅 API 31+ 生效，31 以下自动回落 BACKDROP）。
+ * - GLASMIO：Glasmio 正式方案（MeiloX 同款玻璃；默认，仅 API 31+ 生效，31 以下自动回落 BACKDROP）；
+ * - BACKDROP：Kyant Backdrop 自研玻璃（低版本回退 / 对比用，全 API 降级链）。
  */
 enum class GlassEngine(
     val stored: String,
@@ -48,13 +52,13 @@ enum class GlassEngine(
 ) {
     BACKDROP(
         stored = SettingsRepository.ENGINE_BACKDROP,
-        displayName = "Backdrop（自研）",
-        description = "Kyant Backdrop + GlassSurface：blur/lens 参数可调，API 26+ 全降级链",
+        displayName = "Backdrop（低版本回退）",
+        description = "Kyant Backdrop + GlassSurface；API 26-30 等低版本自动回退到此引擎",
     ),
     GLASMIO(
         stored = SettingsRepository.ENGINE_GLASMIO,
-        displayName = "Glasmio（对比版）",
-        description = "MeiloX 同款玻璃底栏，AGSL 折射；仅 API 31+ 生效，低版本自动回落 Backdrop",
+        displayName = "Glasmio（当前方案）",
+        description = "MeiloX 同款玻璃底栏；API 31+ 生效（33+ 完整 AGSL 折射），低版本自动回落 Backdrop",
     );
 
     companion object {
@@ -71,15 +75,43 @@ internal fun bottomTabForRoute(route: String?): BottomTab? = when (route) {
     else -> null
 }
 
+/** 底栏主胶囊可对应的顶层三库路由集合。 */
+private val TopLevelTabRoutes = setOf(RouteKey.BOOKSHELF, RouteKey.AUDIO, RouteKey.VIDEO)
+
+/**
+ * 计算底栏"有效选中路由"（两引擎共用，修复选中态失步 / 液态透镜突现消失）：
+ * - 顶层三库路由：本就是当前库，直接选中；
+ * - 搜索页：选中搜索件（trailing item，key 即 RouteKey.SEARCH）；
+ * - 设置页及其它二级页：保持来源库高亮（记住最近一次停留的顶层库），绝不传空串/null。
+ *
+ * lastTabRoute 用 rememberSaveable 存活于配置变更与进程重建（仅根组件重建时重置）。
+ */
+@Composable
+internal fun rememberEffectiveSelectedRoute(currentRoute: String?): String {
+    var lastTabRoute by rememberSaveable { mutableStateOf(RouteKey.BOOKSHELF) }
+    LaunchedEffect(currentRoute) {
+        val route = currentRoute
+        if (route != null && route in TopLevelTabRoutes) lastTabRoute = route
+    }
+    val route = currentRoute
+    return when {
+        route != null && route in TopLevelTabRoutes -> route
+        route == RouteKey.SEARCH -> RouteKey.SEARCH
+        else -> lastTabRoute
+    }
+}
+
 /**
  * app 根布局（S2 引擎化）：按设置页所选玻璃引擎装配两套根结构，
  * 内容层 NavHost 抽为 [QuewanNavHost] 共享，两引擎复用同一批页面。
  */
 @Composable
 fun QuewanAppRoot(settingsRepository: SettingsRepository) {
-    // 引擎持久值：DataStore 流驱动；设置页写入后本 composable 重组，整树切换引擎
+    // 引擎持久值：DataStore 流驱动；设置页写入后本 composable 重组，整树切换引擎。
+    // initial 与仓库默认值一致（GLASMIO）：首帧即按默认引擎装配，避免启动瞬间
+    // 先挂 Backdrop 再切 Glasmio 的整树闪变
     val storedEngine by settingsRepository.glassEngineFlow
-        .collectAsState(initial = GlassEngine.BACKDROP.stored)
+        .collectAsState(initial = GlassEngine.GLASMIO.stored)
     val engine = GlassEngine.fromStored(storedEngine)
 
     // Glasmio 依赖 API 31+（AGSL 折射需 33）：更低版本一律回落 Backdrop 版
@@ -100,7 +132,10 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
 
     // 底栏显隐扩展点：沉浸式路由（阅读/播放页，前缀由 core-model.RouteKey 维护）隐藏底栏
     val showBottomBar = !RouteKey.isImmersiveRoute(currentRoute)
-    val selectedTab = bottomTabForRoute(currentRoute)
+    // 选中态取"有效选中路由"：设置页等二级页保持来源库高亮，不再传 null /
+    // 避免底栏选中态与当前库失步（见 rememberEffectiveSelectedRoute）
+    val effectiveSelectedRoute = rememberEffectiveSelectedRoute(currentRoute)
+    val selectedTab = bottomTabForRoute(effectiveSelectedRoute)
 
     // 聚合注册表收集各 feature 初始化器（ServiceLoader，运行时发现，无 feature 类 import）
     val featureInitializers = remember { ServiceRegistry.loadFeatureInitializers() }
@@ -144,7 +179,7 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
                 onSearchClick = {
                     navController.navigate(RouteKey.SEARCH) { launchSingleTop = true }
                 },
-                isSearchSelected = currentRoute == RouteKey.SEARCH,
+                isSearchSelected = effectiveSelectedRoute == RouteKey.SEARCH,
             )
         }
     }
@@ -185,8 +220,29 @@ internal fun QuewanNavHost(
     }
 }
 
-/** tab 点击导航：回到栈底并恢复状态（两引擎共用语义）。 */
+/**
+ * tab 点击导航：回到栈底并恢复状态（两引擎共用语义）。
+ *
+ * 关键约束（S2 回归修复"设置页/搜索页被恢复覆栈"）：
+ * 搜索页 / 设置页是全局覆盖页，**不允许被存入任何 tab 的保存栈**。
+ * 原实现直接走 `popUpTo(start){saveState=true}`，会把"书库→设置"整条栈存进书库 tab
+ * 的恢复槽，之后点回书库时 restoreState 把它整条恢复出来 → 落到设置页；
+ * 且恢复过程中 currentRoute 与底栏 selectedKey 过渡失配 → 出现"双蓝残留"。
+ *
+ * 修复方式：先逐层 popBackStack 把栈顶所有覆盖页（search/settings，含
+ * search→settings 这类叠加链）关掉且不保存，再执行标准 tab 导航；
+ * 切 tab 永远落到目标库库首页，覆盖页状态不残留、透镜从当前库直接滑向目标库。
+ */
 internal fun navigateToTab(navController: NavHostController, route: String) {
+    // 逐层关闭栈顶覆盖页（popBackStack 同步更新 currentBackStackEntry，可循环判定）
+    while (true) {
+        val topRoute = navController.currentBackStackEntry?.destination?.route
+        if (topRoute == RouteKey.SEARCH || topRoute == RouteKey.SETTINGS) {
+            if (!navController.popBackStack()) break
+        } else {
+            break
+        }
+    }
     navController.navigate(route) {
         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
