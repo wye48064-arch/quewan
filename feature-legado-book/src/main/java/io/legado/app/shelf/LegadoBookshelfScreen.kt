@@ -101,7 +101,9 @@ import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.glass.GlassSwitch
 import com.quewan.core.ui.theme.QuewanTheme
+import io.github.neoruaa.glasmio.glass.GlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlasmioTopBarEffect
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
@@ -303,60 +305,65 @@ private fun ShelfPinnedPage(
             bottom = 106.dp, // 18 手势 + 64 底栏 + 8 边距 + 16 呼吸
         )
     }
-    Box(Modifier.fillMaxSize()) {
-        GlasmioPageBody(
-            contentPadding = pagePadding,
-            scrollBarState = gridState,
-            topBarBlurProgress = transition, // 直传对象（不包 { transition() }）
-            modifier = Modifier.fillMaxSize(),
-            backgroundColor = colors.background,
-            backdrop = pageBackdrop,
-            showScrollBar = false,
-            content = { padding ->
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 8.dp,
-                        end = 8.dp,
-                        top = padding.calculateTopPadding(), // = headerTop + 62dp + 10dp，避让顶栏
-                        bottom = 106.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // 大标题 item 已移除：标题由 GlasmioTopBar(CompactLargeTitle) 单行承担
-                    if (books.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
-                            EmptyShelfInGrid(dark = dark, importing = importing, onImport = onImport)
+    // ProgressiveBlur：顶栏模糊带 = 「越往上越糊、向下渐清晰」的 34dp 渐变带（无硬边），
+    // 且 GlasmioPageBody 据此自动给内容加 scrollEdgeContentFade（内容在顶栏下缘渐隐）。
+    // 不设则默认 UIKit = 均匀薄膜 + clip 直边（即上一版的硬线）。
+    CompositionLocalProvider(LocalGlasmioTopBarEffect provides GlasmioTopBarEffect.ProgressiveBlur) {
+        Box(Modifier.fillMaxSize()) {
+            GlasmioPageBody(
+                contentPadding = pagePadding,
+                scrollBarState = gridState,
+                topBarBlurProgress = transition, // 直传对象（不包 { transition() }）
+                modifier = Modifier.fillMaxSize(),
+                backgroundColor = colors.background,
+                backdrop = pageBackdrop,
+                showScrollBar = false,
+                content = { padding ->
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = padding.calculateTopPadding(), // = headerTop + 62dp + 10dp，避让顶栏
+                            bottom = 106.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // 大标题 item 已移除：标题由 GlasmioTopBar(CompactLargeTitle) 单行承担
+                        if (books.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
+                                EmptyShelfInGrid(dark = dark, importing = importing, onImport = onImport)
+                            }
+                        } else {
+                            shelfBookItems(books, dark, onBookClick, onBookLongClick)
                         }
-                    } else {
-                        shelfBookItems(books, dark, onBookClick, onBookLongClick)
                     }
-                }
-            },
-        )
-        CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
-            GlasmioTopBar(
-                title = "书库",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(headerInsets)
-                    .align(Alignment.TopCenter),
-                style = GlasmioTopBarStyle.CompactLargeTitle,
-                actions = {
-                    ShelfPinnedActions(
-                        booksNotEmpty = books.isNotEmpty(),
-                        importing = importing,
-                        sort = sort,
-                        onSort = onSort,
-                        onImport = onImport,
-                        onOpenSettings = onOpenSettings,
-                    )
                 },
-                actionsStyle = GlasmioToolbarActionStyle.Separated,
             )
+            CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
+                GlasmioTopBar(
+                    title = "书库",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(headerInsets)
+                        .align(Alignment.TopCenter),
+                    style = GlasmioTopBarStyle.CompactLargeTitle,
+                    actions = {
+                        ShelfPinnedActions(
+                            booksNotEmpty = books.isNotEmpty(),
+                            importing = importing,
+                            sort = sort,
+                            onSort = onSort,
+                            onImport = onImport,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    },
+                    actionsStyle = GlasmioToolbarActionStyle.Separated,
+                )
+            }
         }
     }
 
