@@ -101,6 +101,20 @@ object ShelfStore {
         n
     }
 
+    /** 批量「移动到分组」：直接设置 books.group = groupId（0 = 移出分组）。 */
+    suspend fun setGroup(bookUrls: List<String>, groupId: Long): Int = withContext(Dispatchers.IO) {
+        var n = 0
+        bookUrls.forEach { url ->
+            kotlin.runCatching {
+                val book = appDb.bookDao.getBook(url) ?: return@runCatching
+                book.group = groupId
+                appDb.bookDao.update(book)
+                n++
+            }
+        }
+        n
+    }
+
     // ---------------------------------------------------------------- 书单（JSON）导出 / 导入
 
     data class ShelfExportRow(

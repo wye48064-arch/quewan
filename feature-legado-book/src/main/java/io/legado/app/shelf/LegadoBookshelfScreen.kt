@@ -188,6 +188,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     var manageMode by remember { mutableStateOf(false) }
     var manageSelected by remember { mutableStateOf(setOf<String>()) }
     var manageDeleteConfirm by remember { mutableStateOf(false) }
+    var moveDialogOpen by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
     val allBooks = remember(rawBooks, sort) { sortShelf(rawBooks.map { it.toShelfUi() }, sort) }
@@ -313,6 +314,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                     manageSelected = emptySet()
                 },
                 onSelectAll = { manageSelected = books.map { it.bookUrl }.toSet() },
+                onMoveSelected = { moveDialogOpen = true },
                 onDeleteSelected = { manageDeleteConfirm = true },
                 onBookClick = { book -> openReader(context, book) },
                 onBookLongClick = { book -> pendingDelete = book },
@@ -346,6 +348,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                     manageSelected = emptySet()
                 },
                 onSelectAll = { manageSelected = books.map { it.bookUrl }.toSet() },
+                onMoveSelected = { moveDialogOpen = true },
                 onDeleteSelected = { manageDeleteConfirm = true },
                 onBookClick = { book -> openReader(context, book) },
                 onBookLongClick = { book -> pendingDelete = book },
@@ -448,6 +451,22 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     if (logsOpen) {
         ShelfLogsDialog(glass = glass, onDismiss = { logsOpen = false })
     }
+    if (moveDialogOpen) {
+        ShelfMoveGroupDialog(
+            glass = glass,
+            groups = groups,
+            count = manageSelected.size,
+            onMove = { gid ->
+                val urls = manageSelected.toList()
+                scope.launch {
+                    ShelfStore.setGroup(urls, gid)
+                    manageMode = false
+                    manageSelected = emptySet()
+                }
+            },
+            onDismiss = { moveDialogOpen = false },
+        )
+    }
     if (manageDeleteConfirm) {
         ShelfManageDeleteDialog(
             glass = glass,
@@ -509,6 +528,7 @@ private fun ShelfPinnedPage(
     callbacks: ShelfCallbacks,
     onExitManage: () -> Unit,
     onSelectAll: () -> Unit,
+    onMoveSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
@@ -604,6 +624,7 @@ private fun ShelfPinnedPage(
                             selectedCount = manageSelected.size,
                             totalCount = books.size,
                             onSelectAll = onSelectAll,
+                            onMove = onMoveSelected,
                             onDelete = onDeleteSelected,
                             onCancel = onExitManage,
                             modifier = Modifier.padding(start = 4.dp),
@@ -670,6 +691,7 @@ private fun ShelfPage(
     callbacks: ShelfCallbacks,
     onExitManage: () -> Unit,
     onSelectAll: () -> Unit,
+    onMoveSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
@@ -705,6 +727,7 @@ private fun ShelfPage(
                 selectedCount = manageSelected.size,
                 totalCount = books.size,
                 onSelectAll = onSelectAll,
+                onMove = onMoveSelected,
                 onDelete = onDeleteSelected,
                 onCancel = onExitManage,
                 modifier = Modifier.padding(start = 4.dp),

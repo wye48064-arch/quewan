@@ -170,6 +170,7 @@ internal fun ShelfManageBar(
     selectedCount: Int,
     totalCount: Int,
     onSelectAll: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
@@ -187,6 +188,7 @@ internal fun ShelfManageBar(
             modifier = Modifier.weight(1f),
         )
         ManageTextButton("全选", onClick = onSelectAll)
+        ManageTextButton("移动", onClick = onMove, enabled = selectedCount > 0)
         ManageTextButton("删除", onClick = onDelete, enabled = selectedCount > 0, danger = true)
         ManageTextButton("取消", onClick = onCancel)
     }
@@ -221,9 +223,9 @@ internal fun SortChipsRow(current: ShelfSort, onPick: (ShelfSort) -> Unit, modif
     val colors = QuewanTheme.colors
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     Row(
-        modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp),
+        modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = "排序",
@@ -237,12 +239,14 @@ internal fun SortChipsRow(current: ShelfSort, onPick: (ShelfSort) -> Unit, modif
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) colors.accent.copy(alpha = 0.16f) else colors.surfaceContainer)
                     .clickable { onPick(option) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Text(
                     text = option.label,
                     style = TextStyle(fontSize = 13.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
                     color = if (selected) colors.accent else if (dark) TextSecondaryDark else TextSecondaryLight,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -309,7 +313,7 @@ internal fun ShelfOverflowMenu(
         itemCount = entries.size,
         modifier = modifier,
         backdrop = LocalGlassBackdrop.current,
-        menuWidth = 232.dp,
+        menuWidth = 240.dp,
         heightOverride = menuHeight.dp,
         anchor = { onClick ->
             GlasmioIconButton(onClick = onClick, size = 48.dp) {
@@ -718,4 +722,64 @@ internal fun ShelfSelectMark(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 internal fun ShelfDeleteIcon(contentDescription: String = "删除", modifier: Modifier = Modifier) {
     Icon(Icons.Filled.Delete, contentDescription = contentDescription, modifier = modifier)
+}
+
+// ---------------------------------------------------------------- 移动到分组弹窗（书架管理）
+
+@Composable
+internal fun ShelfMoveGroupDialog(
+    glass: Boolean,
+    groups: List<BookGroup>,
+    count: Int,
+    onMove: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = QuewanTheme.colors
+    ShelfDialog(
+        visible = true,
+        title = "移动 $count 本书到…",
+        message = if (groups.isEmpty()) "还没有自定义分组，请先在「分组管理」新建" else null,
+        glass = glass,
+        confirmText = null,
+        dismissText = "关闭",
+        onDismiss = onDismiss,
+    ) {
+        Column {
+            groups.filter { it.groupId >= 0 }.sortedBy { it.order }.forEach { g ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onMove(g.groupId)
+                            onDismiss()
+                        }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = g.groupName.ifBlank { "分组${g.groupId}" },
+                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onMove(0L)
+                        onDismiss()
+                    }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "移出分组",
+                    style = TextStyle(fontSize = 15.sp),
+                    color = colors.accent,
+                )
+            }
+        }
+    }
 }
