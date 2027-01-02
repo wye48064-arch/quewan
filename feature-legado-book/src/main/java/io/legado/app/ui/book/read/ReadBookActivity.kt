@@ -1,9 +1,8 @@
-// S2 Step 1B 路线 B（精简阅读器）的薄胶水 Activity —— 全 1B **唯一新写**的文件。
-// 为什么新写：legado-new 的 ReadBookActivity 有 1808 行，会拖进 ReadMenu/SearchMenu/config 弹窗/TTS/换源/搜索/书签/漫画。
-// 本文件只做三件事：① 最简 FrameLayout 里放 ReadView；② 照 BaseReadBookActivity + ReadBookViewModel.initBook
-// 的真契约初始化 ReadBook（本地书：读库 → 建目录 → loadContent）；③ 实现 ReadView.CallBack 与 ReadBook.CallBack
-// 的必需回调，菜单/朗读/搜索/书签/换源一律留空并标 TODO(1B)。
-// 翻页/排版/分页/章节加载逻辑全在照搬的 ui/book/read/page/** 与 model/ReadBook.kt 中，本文件不参与。
+// S2 Step 1B 路线 B（精简阅读器）薄胶水 Activity —— 全 1B 唯一新写的胶水文件。
+// legado-new 的 ReadBookActivity 1808 行会拖进 ReadMenu/SearchMenu/config 弹窗/TTS/换源/搜索/书签/漫画；
+// 这里只做三件事：① 最简 FrameLayout 放 ReadView；② 照 BaseReadBookActivity + ReadBookViewModel.initBook
+// 契约初始化 ReadBook（本地书：读库→建目录→loadContent）；③ 实现 ReadView.CallBack / ReadBook.CallBack 必需回调
+// （菜单/朗读/搜索/书签/换源留空标 TODO(1B)）。翻页/排版/分页/章节加载全在照搬的 page/** 与 ReadBook.kt。
 package io.legado.app.ui.book.read
 
 import android.content.Intent
@@ -20,9 +19,9 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookProgress
 import io.legado.app.databinding.ActivityBookReadBinding
-import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.book.isLocalModified
 import io.legado.app.help.book.update
+import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
@@ -45,8 +44,8 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         super.onCreate(savedInstanceState)
     }
 
+    // BaseActivity 里 onActivityCreated 是 abstract（无 super 实现），故不调 super
     override fun onActivityCreated(savedInstanceState: Bundle?) {
-        // BaseActivity 里 onActivityCreated 是 abstract（无 super 实现），故不调 super
         window.setBackgroundDrawable(null)
         ReadBook.register(this)
         keepScreenOn(true)
@@ -64,7 +63,7 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
                 return
             }
             Log.i(TAG, "OPEN_BOOK name=${book.name} bookUrl=${book.bookUrl} " +
-                    "chapterIndex=${book.durChapterIndex} chapterPos=${book.durChapterPos}")
+                    "idx=${book.durChapterIndex} pos=${book.durChapterPos}")
             initBookData(book)
         }.onFailure {
             ReadBook.upMsg("初始化失败:${it.localizedMessage}")
@@ -90,14 +89,10 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
                 ReadBook.upMsg("LoadTocError:${it.localizedMessage}")
                 Log.e(TAG, "LOAD_TOC_FAIL", it)
             }
-        } else if (isSameBook) {
-            ReadBook.loadOrUpContent()
-        } else {
-            ReadBook.loadContent(resetPageOffset = true)
-        }
+        } else if (isSameBook) ReadBook.loadOrUpContent() else ReadBook.loadContent(resetPageOffset = true)
     }
 
-    private fun Book.isLocalModifiedSafe(): Boolean = runCatching { isLocalModified() }.getOrDefault(false)
+    private fun Book.isLocalModifiedSafe() = runCatching { isLocalModified() }.getOrDefault(false)
 
     override fun onResume() {
         super.onResume()
@@ -111,6 +106,7 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         Log.i(TAG, "PROGRESS book=${ReadBook.book?.bookUrl} " +
                 "chapter=${ReadBook.durChapterIndex} pos=${ReadBook.durChapterPos}")
     }
+
 
     override fun onDestroy() {
         super.onDestroy()
@@ -127,43 +123,27 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    // ===================== ReadView.CallBack =====================
-
+    // ===== ReadView.CallBack =====
     override val isInitFinish: Boolean get() = initFinish
 
-    override fun showActionMenu() {
-        // TODO(1B): ReadMenu 菜单（进度条/字号/背景/朗读/换源…）未搬，1B 点击中区无响应
-    }
+    // TODO(1B): ReadMenu 菜单（进度条/字号/背景/朗读/换源…）未搬，1B 点击中区无响应
+    override fun showActionMenu() = Unit
 
-    override fun showTextActionMenu() {
-        // TODO(1B): 选字菜单（TextActionMenu）未搬，1B 不做划词
-        binding.readView.cancelSelect()
-    }
+    // TODO(1B): 选字菜单（TextActionMenu）未搬，1B 不做划词
+    override fun showTextActionMenu() = binding.readView.cancelSelect()
 
-    override fun screenOffTimerStart() {
-        // 1B：阅读时恒常亮（legado 原版按 keepLight 偏好做息屏计时）
-        keepScreenOn(true)
-    }
+    // 1B：阅读时恒常亮（legado 原版按 keepLight 偏好做息屏计时）
+    override fun screenOffTimerStart() = keepScreenOn(true)
 
-    override fun autoPageStop() {
-        binding.readView.autoPager.stop()
-    }
+    override fun autoPageStop() = binding.readView.autoPager.stop()
+    override fun openChapterList() = startActivity(
+        Intent(this, TocActivity::class.java).putExtra("bookUrl", ReadBook.book?.bookUrl)
+    )
 
-    override fun openChapterList() {
-        startActivity(
-            Intent(this, TocActivity::class.java)
-                .putExtra("bookUrl", ReadBook.book?.bookUrl)
-        )
-    }
-
-    override fun addBookmark() { // TODO(1B): 书签（Bookmark 表 + BookmarkDialog）未搬
-    }
-
-    override fun changeReplaceRuleState() { // TODO(1B): 替换净化开关（ReadMenu.upReplaceRuleState）未搬
-    }
-
-    override fun openSearchActivity(searchWord: String?) { // TODO(1B): 全文搜索（SearchContentActivity）未搬
-    }
+    override fun addBookmark() = Unit // TODO(1B): 书签（Bookmark 表 + BookmarkDialog）未搬
+    override fun changeReplaceRuleState() = Unit // TODO(1B): 替换净化开关（ReadMenu）未搬
+    override fun openSearchActivity(searchWord: String?) = Unit // TODO(1B): 全文搜索未搬
+    override fun sureNewProgress(progress: BookProgress) = Unit // TODO(1B): WebDav 同步进度未搬
 
     /** 照 BaseReadBookActivity.upSystemUiVisibility(isInMultiWindow, toolBarHide = true) 的最小等价实现 */
     override fun upSystemUiVisibility() {
@@ -175,13 +155,14 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
                 else show(WindowInsets.Type.statusBars())
             }
         }
+
         @Suppress("DEPRECATION")
         var flag = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
                 View.SYSTEM_UI_FLAG_IMMERSIVE
         if (!isInMultiWindow) flag = flag or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         if (ReadBookConfig.hideNavigationBar) {
-            flag = flag or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            flag = flag or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            flag = flag or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
         }
         if (ReadBookConfig.hideStatusBar) flag = flag or View.SYSTEM_UI_FLAG_FULLSCREEN
         @Suppress("DEPRECATION")
@@ -189,15 +170,8 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         setLightStatusBar(ReadBookConfig.durConfig.curStatusIconDark())
     }
 
-    override fun sureNewProgress(progress: BookProgress) {
-        // 同时满足 ReadView.CallBack 与 ReadBook.CallBack 的 sureNewProgress
-        // TODO(1B): WebDav 同步进度回写确认（AppWebDav 未搬）
-    }
-
-    // ===================== ReadBook.CallBack =====================
-
-    override fun upMenuView() { // TODO(1B): 菜单未搬
-    }
+    // ===== ReadBook.CallBack =====
+    override fun upMenuView() = Unit // TODO(1B): 菜单未搬
 
     override fun loadChapterList(book: Book) {
         ReadBook.upMsg("正在更新目录")
@@ -207,9 +181,7 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
             appDb.bookChapterDao.insert(*chapters.toTypedArray())
             appDb.bookDao.update(book)
             ReadBook.onChapterListUpdated(book)
-        }.onError {
-            ReadBook.upMsg("LoadTocError:${it.localizedMessage}")
-        }
+        }.onError { ReadBook.upMsg("LoadTocError:${it.localizedMessage}") }
     }
 
     override fun upContent(relativePosition: Int, resetPageOffset: Boolean, success: (() -> Unit)?) {
@@ -217,36 +189,23 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         success?.invoke()
     }
 
-    override suspend fun upContentAwait(
-        relativePosition: Int,
-        resetPageOffset: Boolean,
-        success: (() -> Unit)?
-    ) {
+
+    override suspend fun upContentAwait(relativePosition: Int, resetPageOffset: Boolean, success: (() -> Unit)?) {
         withContext(Dispatchers.Main.immediate) {
             binding.readView.upContent(relativePosition, resetPageOffset)
             success?.invoke()
         }
     }
 
-    override fun upPageAnim(upRecorder: Boolean) {
-        binding.readView.upPageAnim(upRecorder)
-    }
-
-    override fun pageChanged() {
-        binding.readView.onPageChange()
-    }
+    override fun upPageAnim(upRecorder: Boolean) = binding.readView.upPageAnim(upRecorder)
+    override fun pageChanged() = binding.readView.onPageChange()
 
     override fun contentLoadFinish() {
-        Log.i(TAG, "CONTENT_LOAD_FINISH chapter=${ReadBook.durChapterIndex} " +
-                "pos=${ReadBook.durChapterPos}")
+        Log.i(TAG, "CONTENT_LOAD_FINISH chapter=${ReadBook.durChapterIndex} pos=${ReadBook.durChapterPos}")
     }
 
-    override fun notifyBookChanged() { // TODO(1B): 换源/删除书籍后的处理，1B 无换源
-    }
-
-    override fun cancelSelect() {
-        binding.readView.cancelSelect()
-    }
+    override fun notifyBookChanged() = Unit // TODO(1B): 换源/删除书籍后的处理，1B 无换源
+    override fun cancelSelect() = binding.readView.cancelSelect()
 
     companion object {
         const val TAG = "LegadoRead1B"
