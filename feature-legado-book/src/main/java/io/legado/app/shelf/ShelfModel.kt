@@ -9,13 +9,15 @@ import java.util.Locale
 import kotlin.math.max
 
 /**
- * 书架排序（照 Legado `bookshelfSort` 语义，去掉 Book 不存在的"添加时间"）：
- * 0 最近阅读 / 2 书名 / 1 更新时间。
+ * 书架排序（用户 2027-01-02 21:xx 定稿的三项：最近阅读 / 书名 / 进度）。
+ * - 最近阅读 = `durChapterTime` 倒序（Legado 默认，bookshelfSort 0）
+ * - 书名 = `name` Collator 中文排序（bookshelfSort 2）
+ * - 进度 = 已读章节 `durChapterIndex` 倒序、同章按 `durChapterPos` 倒序（读得越靠后越靠前）
  */
 enum class ShelfSort(val label: String) {
     RECENT_READ("最近阅读"),
-    UPDATE_TIME("更新时间"),
     NAME("书名"),
+    PROGRESS("进度"),
 }
 
 /** Compose 书架消费的纯 UI 模型（不持有 Room 实体，字段只留网格/角标所需）。 */
@@ -67,8 +69,10 @@ fun Book.toShelfUi(): ShelfBookUi = ShelfBookUi(
 /** 排序（照 legado `BookshelfFragment2.initBooksData`：默认 durChapterTime 倒序 / latestChapterTime 倒序 / 书名 Collator）。 */
 fun sortShelf(books: List<ShelfBookUi>, sort: ShelfSort): List<ShelfBookUi> = when (sort) {
     ShelfSort.RECENT_READ -> books.sortedByDescending { it.durChapterTime }
-    ShelfSort.UPDATE_TIME -> books.sortedByDescending { it.latestChapterTime }
     ShelfSort.NAME -> books.sortedWith(
         compareBy(Collator.getInstance(Locale.CHINA)) { it.name },
+    )
+    ShelfSort.PROGRESS -> books.sortedWith(
+        compareByDescending<ShelfBookUi> { it.durChapterIndex }.thenByDescending { it.durChapterPos },
     )
 }
