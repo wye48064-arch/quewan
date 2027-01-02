@@ -75,7 +75,16 @@ import io.legado.app.data.entities.ReadRecord
 import io.legado.app.data.entities.ReplaceRule
 import io.legado.app.data.entities.TxtTocRule
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+
+// UI 模型：Room 实体的 equals 只比 id（TxtTocRule/ReplaceRule）→ List 结构相等会被 Compose 去重不重组，
+// 所以列表一律映射为「全字段 data class」再渲染（与书架 ShelfBookUi 同一坑同一解法）。
+private data class TocRuleUi(val id: Long, val name: String, val rule: String, val example: String?, val enable: Boolean)
+private data class ReplaceRuleUi(val id: Long, val name: String, val pattern: String, val replacement: String, val isEnabled: Boolean)
+private data class BookmarkUi(val time: Long, val bookName: String, val chapterName: String, val chapterIndex: Int)
+private data class ReadRecordUi(val bookName: String, val readTime: Long)
 
 private enum class BookSettingsPage(val title: String) {
     ROOT("书库设置"),
@@ -381,10 +390,13 @@ private fun BookSettingsRootPage(
 @Composable
 private fun TocRulePage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val rules by remember { appDb.txtTocRuleDao.observeAll() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val rules by remember {
+        appDb.txtTocRuleDao.observeAll().map { list ->
+            list.map { TocRuleUi(it.id, it.name, it.rule, it.example, it.enable) }
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    var editing by remember { mutableStateOf<TxtTocRule?>(null) }
+    var editing by remember { mutableStateOf<TocRuleUi?>(null) }
     var creating by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuFor by remember { mutableStateOf<Long?>(null) }
@@ -584,10 +596,13 @@ private fun RuleEditDialog(
 @Composable
 private fun ReplaceRulePage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val rules by remember { appDb.replaceRuleDao.flowAll() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val rules by remember {
+        appDb.replaceRuleDao.flowAll().map { list ->
+            list.map { ReplaceRuleUi(it.id, it.name, it.pattern, it.replacement, it.isEnabled) }
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    var editing by remember { mutableStateOf<ReplaceRule?>(null) }
+    var editing by remember { mutableStateOf<ReplaceRuleUi?>(null) }
     var creating by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuFor by remember { mutableStateOf<Long?>(null) }
@@ -727,8 +742,11 @@ private fun ReplaceRulePage(onBack: () -> Unit) {
 @Composable
 private fun BookmarkPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val bookmarks by remember { appDb.bookmarkDao.flowAll() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val bookmarks by remember {
+        appDb.bookmarkDao.flowAll().map { list ->
+            list.map { BookmarkUi(it.time, it.bookName, it.chapterName, it.chapterIndex) }
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var pendingDelete by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
@@ -774,7 +792,7 @@ private fun BookmarkPage(onBack: () -> Unit) {
                 val ids = pendingDelete
                 pendingDelete = emptySet()
                 scope.launch(Dispatchers.IO) {
-                    bookmarks.filter { it.time in ids }.forEach { appDb.bookmarkDao.delete(it) }
+                    appDb.bookmarkDao.all.filter { it.time in ids }.forEach { appDb.bookmarkDao.delete(it) }
                 }
                 selected = selected - ids
             },
@@ -788,10 +806,11 @@ private fun BookmarkPage(onBack: () -> Unit) {
 @Composable
 private fun ReadRecordPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var records by remember { mutableStateOf<List<ReadRecord>>(emptyList()) }
+    var records by remember { mutableStateOf<List<ReadRecordUi>>(emptyList()) }
     LaunchedEffect(Unit) {
         records = kotlin.runCatching {
             appDb.readRecordDao.all.sortedByDescending { it.lastRead }
+                .map { ReadRecordUi(it.bookName, it.readTime) }
         }.getOrDefault(emptyList())
     }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -841,6 +860,7 @@ private fun ReadRecordPage(onBack: () -> Unit) {
                 scope.launch(Dispatchers.IO) {
                     names.forEach { appDb.readRecordDao.deleteByName(it) }
                     records = appDb.readRecordDao.all.sortedByDescending { it.lastRead }
+                        .map { ReadRecordUi(it.bookName, it.readTime) }
                 }
                 selected = selected - names
             },

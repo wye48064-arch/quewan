@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.ColumnScope
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioAlertButton
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
 import io.github.neoruaa.glasmio.ui.GlasmioAlertDialog
@@ -381,27 +382,54 @@ internal fun ShelfDialog(
         GlasmioAlertDialog(
             onDismissRequest = onDismiss,
             title = title,
-            // 标题统一放大到 20sp SemiBold（库内默认 IosTypography.headline 偏小）
+            // 整块对话框布局自行排（不用库内 title 槽 + 内置 buttons 槽）：
+            // 库内 AlertSurface = inner Column(padding bottom 24dp, spacedBy 10) { title } 再 content()，
+            // 且把 IosTypography.headline（大行高）经 LocalTextStyle 泄漏给内容 → 小标签行框被撑高、
+            // 标题到首组间距实测 ~59dp。改为：标题/正文/按钮全部放进 titleContent 自排，
+            // buttons 传空、content 传空 → 标题→首组 = 12dp（与段间距一致）、内容→按钮 = 16dp，可完全对齐。
             titleContent = {
-                Text(
-                    text = title,
-                    style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
-                    color = LocalGlassColors.current.content,
-                )
-            },
-            message = message,
-            backdrop = LocalGlassBackdrop.current,
-            buttons = buttons,
-            visible = visible,
-            // 间距节奏：GlasmioAlertDialog 内部 Column 为 spacedBy(10) + 内边距(8/24)。
-            // 这里内容区上补 2dp / 下补 6dp → 标题→内容 = 12dp（与分组标签段间距一致）、内容→按钮 = 16dp；
-            // 可滚内容上下 padding 相同 → 滚到底也对称。
-            content = {
                 val body = content
-                Column(Modifier.padding(top = 2.dp, bottom = 6.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = title,
+                        style = TextStyle(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                        color = LocalGlassColors.current.content,
+                    )
+                    if (!message.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = message,
+                            style = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+                            color = LocalGlassColors.current.secondaryContent,
+                        )
+                    }
+                    // 标题→首组：8dp（叠加字形行框上下留白后，可视间距 ≈12dp，与段间距一致）
+                    Spacer(Modifier.height(8.dp))
                     body()
+                    if (buttons.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            buttons.forEach { b ->
+                                GlasmioAlertButton(
+                                    text = b.label,
+                                    onClick = { if (visible && b.enabled) b.onClick() },
+                                    modifier = Modifier.weight(1f),
+                                    role = b.role,
+                                    enabled = b.enabled,
+                                )
+                            }
+                        }
+                    }
                 }
             },
+            message = null,
+            backdrop = LocalGlassBackdrop.current,
+            buttons = emptyList(),
+            visible = visible,
+            content = {},
         )
     } else {
         AlertDialog(
@@ -440,7 +468,11 @@ internal fun ShelfOptionChip(text: String, selected: Boolean, onClick: () -> Uni
     ) {
         Text(
             text = text,
-            style = TextStyle(fontSize = 14.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
+            style = TextStyle(
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            ),
             color = if (selected) colors.accent else colors.onSurface,
         )
     }
@@ -451,7 +483,7 @@ internal fun ShelfOptionLabel(text: String) {
     val colors = QuewanTheme.colors
     Text(
         text = text,
-        style = TextStyle(fontSize = 12.sp),
+        style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
         color = colors.onSurfaceVariant,
     )
 }
@@ -498,7 +530,7 @@ internal fun ShelfLayoutDialog(
             ShelfOptionSection("显示") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("书名", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
+                        Text("书名", style = TextStyle(fontSize = 14.sp, lineHeight = 18.sp), color = QuewanTheme.colors.onSurface)
                         if (glass) {
                             GlasmioSwitch(checked = showName, onCheckedChange = onShowName)
                         } else {
@@ -506,7 +538,7 @@ internal fun ShelfLayoutDialog(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("未读角标", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
+                        Text("未读角标", style = TextStyle(fontSize = 14.sp, lineHeight = 18.sp), color = QuewanTheme.colors.onSurface)
                         if (glass) {
                             GlasmioSwitch(checked = showUnread, onCheckedChange = onShowUnread)
                         } else {

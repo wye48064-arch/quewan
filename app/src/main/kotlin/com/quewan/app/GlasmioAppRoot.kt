@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -69,6 +71,8 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationIcon
 import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.quewan.core.common.ServiceRegistry
 import com.quewan.core.model.RouteKey
 import com.quewan.core.storage.SettingsRepository
@@ -127,15 +131,23 @@ fun GlasmioAppRoot() {
 
     // 搜索态（不跳路由）：点搜索圆只展开搜索条/淡出底栏；搜索期间 selectedKey 保持当前库不变
     var searchActive by rememberSaveable { mutableStateOf(false) }
-    // 搜索条展开后再延迟 120ms 才 autoFocus：条子在 morph 动画中时 requestFocus 会落空 → 键盘不弹
+    // 搜索聚焦：搜索条 morph 中 requestFocus 会落空 → 分三步：80ms 后让库内 autoFocus 触发
+    // focusRequester.requestFocus()，180ms 后再显式 keyboard.show() + WindowInsetsController.show(ime()) 兜底，
+    // 保证每次点搜索（含收起后再点/冷启动首点）都弹键盘。
     var searchFocusArmed by remember { mutableStateOf(false) }
+    val searchView = LocalView.current
+    val searchKeyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(searchActive) {
         if (searchActive) {
             searchFocusArmed = false
-            delay(120)
+            delay(80)
             searchFocusArmed = true
+            delay(180)
+            runCatching { searchKeyboard?.show() }
+            runCatching { ViewCompat.getWindowInsetsController(searchView)?.show(WindowInsetsCompat.Type.ime()) }
         } else {
             searchFocusArmed = false
+            runCatching { searchKeyboard?.hide() }
         }
     }
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -146,6 +158,13 @@ fun GlasmioAppRoot() {
     val collapseSearch: () -> Unit = {
         searchActive = false
         query = TextFieldValue("")
+    }
+    // 离开三库 tab（进设置/书库设置等非 tab 路由）时自动收起搜索，避免搜索框残留
+    LaunchedEffect(currentRoute) {
+        if (searchActive && bottomTabForRoute(currentRoute) == null) {
+            searchActive = false
+            query = TextFieldValue("")
+        }
     }
 
     // sample L508-512：底栏安全 inset 与底部留白（库官方算法，替代之前的自算 inset）
@@ -252,6 +271,23 @@ fun GlasmioAppRoot() {
                                 scaleX = scale
                                 scaleY = scale
                                 transformOrigin = TransformOrigin(1f, 1f)
+                            },
+                    )
+                }
+
+                // 搜索激活时模态拦截：全屏透明层在 Initial pass 吃掉指针事件 → 底层书卡/齿轮不可点
+                // （放在 FloatingSearch 之前 = z 序在其下，不影响搜索条/取消钮/结果区交互）
+                if (searchActive) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                            .changes.forEach { it.consume() }
+                                    }
+                                }
                             },
                     )
                 }
