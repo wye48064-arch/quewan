@@ -28,6 +28,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,12 +114,14 @@ import io.github.neoruaa.glasmio.ui.GlasmioMenu
 import io.github.neoruaa.glasmio.ui.GlasmioMenuItem
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
-import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioToolbarActionStyle
-import io.github.neoruaa.glasmio.scaffold.GlasmioPinnedPage
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop
+import io.github.neoruaa.glasmio.scaffold.GlasmioPageBody
+import io.github.neoruaa.glasmio.scaffold.GlasmioTitleMode
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
-import io.github.neoruaa.glasmio.ui.glasmioTitleTransition
+import io.github.neoruaa.glasmio.ui.GlasmioTopBar
+import io.github.neoruaa.glasmio.ui.GlasmioTopBarStyle
 import io.legado.app.data.appDb
 import io.legado.app.ui.book.read.ReadBookActivity
 import kotlinx.coroutines.launch
@@ -250,7 +261,7 @@ private fun importSummary(result: ShelfImportResult): String = when {
     else -> "未导入"
 }
 
-// ---------------------------------------------------------------- Glasmio PinnedPage 布局（glass == true）
+// ---------------------------------------------------------------- Glasmio PageBody + TopBar(CompactLargeTitle)（glass == true）
 
 @Composable
 private fun ShelfPinnedPage(
@@ -269,59 +280,83 @@ private fun ShelfPinnedPage(
     onBookLongClick: (ShelfBookUi) -> Unit,
 ) {
     val colors = QuewanTheme.colors
-    // 大标题折叠/模糊进度：由 gridState 的首项可见度驱动（MeiloX 同款）
-    val transition = rememberGlasmioTitleTransitionState(gridState)
-    GlasmioPinnedPage(
-        title = "书库",
-        modifier = Modifier.fillMaxSize(),
-        backgroundColor = colors.background,
-        actions = {
-            ShelfPinnedActions(
-                booksNotEmpty = books.isNotEmpty(),
-                importing = importing,
-                sort = sort,
-                onSort = onSort,
-                onImport = onImport,
-                onOpenSettings = onOpenSettings,
-            )
-        },
-        actionsStyle = GlasmioToolbarActionStyle.Separated,
-        collapseProgressProvider = { transition.title.value },
-        topBarBlurProgressProvider = { transition() },
-    ) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            state = gridState,
+    // 模糊/回弹进度源：直接传对象（GlasmioTitleTransitionState : () -> Float），
+    // 走 GlasmioPageBody 的 motion 分支（derivedStateOf + spring + overscroll 回弹联动），
+    // 不再包 lambda（lambda 会落到 fallback 的 rememberGlasmioHeaderReveal + maxOf，模糊生硬）。
+    // mode = OnScroll：大标题 item 已删，默认 Large 的折叠阈值取 item 0（第一排书卡）高度，
+    // 短列表/小滚动几乎不触发模糊；OnScroll 让「滚动即显影 + 下拉回弹也显影」的顶部模糊带生效。
+    val transition = rememberGlasmioTitleTransitionState(
+        state = gridState,
+        mode = GlasmioTitleMode.OnScroll,
+    )
+    // 页面采样层：GlasmioPageBody 把 content 录进 pageBackdrop，顶栏玻璃按钮 + 顶栏模糊带采样它
+    // （sibling，不 Provide 给 content，不用 GlasmioBackdropHost → 不成环）
+    val pageBackdrop = rememberLayerBackdrop()
+    // = glasmioPageHeaderInsets（库内 internal）：状态栏 + 顶部字幕条
+    val headerInsets = WindowInsets.statusBars.union(WindowInsets.captionBar.only(WindowInsetsSides.Top))
+    val toolbarHeight = headerInsets.asPaddingValues().calculateTopPadding() + 62.dp
+    val pagePadding = remember(toolbarHeight) {
+        PaddingValues(
+            start = 0.dp,
+            top = toolbarHeight + 10.dp,
+            end = 0.dp,
+            bottom = 106.dp, // 18 手势 + 64 底栏 + 8 边距 + 16 呼吸
+        )
+    }
+    Box(Modifier.fillMaxSize()) {
+        GlasmioPageBody(
+            contentPadding = pagePadding,
+            scrollBarState = gridState,
+            topBarBlurProgress = transition, // 直传对象（不包 { transition() }）
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 8.dp,
-                end = 8.dp,
-                top = padding.calculateTopPadding(), // 顶栏高度 + 10dp（PinnedPage 给出）
-                bottom = 106.dp,                     // 18 手势 + 64 底栏 + 8 边距 + 16 呼吸
-            ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // item 0：跨列大标题（MeiloX 同款 motion：alpha 1→0、scale 1→0.96、0→6dp blur）
-            item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-large-title") {
-                Text(
-                    text = "书库",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glasmioTitleTransition(large = true) { transition.title.value }
-                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
-                    style = IosTypography.largeTitle,
-                    fontWeight = FontWeight.Bold,
-                    color = LocalGlassColors.current.content,
-                )
-            }
-            if (books.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
-                    EmptyShelfInGrid(dark = dark, importing = importing, onImport = onImport)
+            backgroundColor = colors.background,
+            backdrop = pageBackdrop,
+            showScrollBar = false,
+            content = { padding ->
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = padding.calculateTopPadding(), // = headerTop + 62dp + 10dp，避让顶栏
+                        bottom = 106.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // 大标题 item 已移除：标题由 GlasmioTopBar(CompactLargeTitle) 单行承担
+                    if (books.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
+                            EmptyShelfInGrid(dark = dark, importing = importing, onImport = onImport)
+                        }
+                    } else {
+                        shelfBookItems(books, dark, onBookClick, onBookLongClick)
+                    }
                 }
-            } else {
-                shelfBookItems(books, dark, onBookClick, onBookLongClick)
-            }
+            },
+        )
+        CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
+            GlasmioTopBar(
+                title = "书库",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(headerInsets)
+                    .align(Alignment.TopCenter),
+                style = GlasmioTopBarStyle.CompactLargeTitle,
+                actions = {
+                    ShelfPinnedActions(
+                        booksNotEmpty = books.isNotEmpty(),
+                        importing = importing,
+                        sort = sort,
+                        onSort = onSort,
+                        onImport = onImport,
+                        onOpenSettings = onOpenSettings,
+                    )
+                },
+                actionsStyle = GlasmioToolbarActionStyle.Separated,
+            )
         }
     }
 
