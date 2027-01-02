@@ -11,7 +11,7 @@
 
         <!-- S2 Step 1B：阅读界面（路线 B 精简阅读器：ReadView 正文本体 + 薄胶水 ReadBookActivity）
              exported=false 是安全基线；debug 变体在 src/debug/AndroidManifest.xml 用 tools:replace 放开，
-             供 adb am start -n ... --es bookUrl <url> 做自检。configChanges/launchMode 照 legado 原版 -->
+             供 adb am start 带 bookUrl 做自检。configChanges/launchMode 照 legado 原版 -->
         <activity
             android:name="io.legado.app.ui.book.read.ReadBookActivity"
             android:configChanges="locale|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout"
