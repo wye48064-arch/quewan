@@ -1,7 +1,6 @@
 package com.quewan.app
 
 import android.os.Build
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,7 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,7 +24,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -44,7 +41,6 @@ import com.quewan.core.storage.SettingsRepository
 import com.quewan.core.ui.component.BottomTab
 import com.quewan.core.ui.component.QuewanBottomBar
 import com.quewan.core.ui.theme.QuewanTheme
-import kotlin.math.abs
 
 /**
  * 玻璃引擎选择（设置页切换，DataStore 持久化，切换后整棵 UI 树按所选引擎重建）。
@@ -84,15 +80,6 @@ internal fun bottomTabForRoute(route: String?): BottomTab? = when (route) {
 
 /** 底栏主胶囊可对应的顶层三库路由集合。 */
 private val TopLevelTabRoutes = setOf(RouteKey.BOOKSHELF, RouteKey.AUDIO, RouteKey.VIDEO)
-
-/** 顶层三库的左右滑动顺序（左滑下一个、右滑上一个），与底栏 items 顺序一致。 */
-private val TabOrder = listOf(RouteKey.BOOKSHELF, RouteKey.AUDIO, RouteKey.VIDEO)
-
-/** 滑动切库判定：拖动距离阈值（占屏宽比例）——拖过 22% 才切库（短拖不误触）。 */
-private const val SwipeDistanceFraction = 0.22f
-
-/** 滑动切库判定：松手水平速度阈值（px/s，约 300dp/s @xhdpi 以上）——快速轻扫也能切。 */
-private const val SwipeVelocityThresholdPx = 900f
 
 /** 底栏切库弹性动效类型（由点击瞬间状态决定，随 motionEventId 下发给 Glasmio 底栏播放）。 */
 enum class TabMotion {
@@ -177,25 +164,6 @@ internal class BottomBarSelectionState(
         pendingTarget = route
         selectedKey = route
         navigateToTab(navController, route)
-    }
-
-    /**
-     * 手指左右滑动切库：左滑（delta = +1）去下一个库、右滑（delta = -1）回上一个库。
-     *
-     * 与点击 tab 完全同路径——落位才切选中（拖动过程不改 selectedKey，透镜不扫中间项）、
-     * 复用 [onTabClick] 的 LANDING 轻弹与 navigateToTab（覆盖页 pop + saveState 语义不变）。
-     * 守卫：非顶层三库路由（设置/搜索等覆盖页）不响应；导航中（pendingTarget 非空）忽略连滑；
-     * 边界（库首右滑 / 库尾左滑）静默；目标路由不存在（对应 feature 被删）不动作。
-     */
-    fun onSwipeTab(delta: Int) {
-        val topRoute = navController.currentBackStackEntry?.destination?.route
-        if (topRoute !in TopLevelTabRoutes) return
-        if (pendingTarget != null) return
-        val index = TabOrder.indexOf(selectedKey)
-        if (index < 0) return
-        val target = TabOrder.getOrNull(index + delta) ?: return
-        if (navController.graph.findNode(target) == null) return
-        onTabClick(target)
     }
 
     /**
@@ -317,9 +285,6 @@ private fun BackdropAppRoot() {
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop),
-            // 左右滑动切库：Backdrop 引擎同样可用（搜索在 Backdrop 版是独立路由，
-            // 由 onSwipeTab 内部「非顶层三库路由不响应」天然挡住）
-            onSwipeTab = bottomBarState::onSwipeTab,
         )
 
         // 悬浮玻璃底栏：仅顶层路由显示，沉浸式页自动隐藏
@@ -353,55 +318,11 @@ internal fun QuewanNavHost(
     navController: NavHostController,
     featureInitializers: List<FeatureInitializer>,
     modifier: Modifier = Modifier,
-    /** 是否允许左右滑动切库（搜索展开/非三库页由调用方置 false，手势彻底不响应）。 */
-    swipeEnabled: Boolean = true,
-    /** 滑动越阈回调：+1 = 左滑（下一个库），-1 = 右滑（上一个库）。 */
-    onSwipeTab: (Int) -> Unit = {},
 ) {
-    // lambda 用 rememberUpdatedState 包一层：手势协程长期存活时也能拿到最新回调/状态
-    val swipeEnabledState = rememberUpdatedState(swipeEnabled)
-    val onSwipeTabState = rememberUpdatedState(onSwipeTab)
-    val swipeModifier = Modifier.pointerInput(swipeEnabled) {
-        if (!swipeEnabledState.value) return@pointerInput
-        var totalDx = 0f
-        var velocityX = 0f
-        var dragStartAt = 0L
-        var lastEventTime = 0L
-        detectHorizontalDragGestures(
-            onDragStart = {
-                totalDx = 0f
-                velocityX = 0f
-                dragStartAt = SystemClock.uptimeMillis()
-                lastEventTime = dragStartAt
-            },
-            onHorizontalDrag = { change, dragAmount ->
-                change.consume()
-                totalDx += dragAmount
-                val t = change.uptimeMillis
-                if (t > lastEventTime) {
-                    // 指数平滑速度（px/s），避免单帧抖动误判 fling
-                    velocityX = 0.6f * velocityX + 0.4f * (dragAmount / (t - lastEventTime) * 1000f)
-                    lastEventTime = t
-                }
-            },
-            onDragEnd = {
-                if (!swipeEnabledState.value) return@detectHorizontalDragGestures
-                // 平均速度兜底：极快轻扫（事件少、只有 slop 越界那一个 move）时平滑速度不可靠
-                val elapsed = (lastEventTime - dragStartAt).coerceAtLeast(1L)
-                val avgVelocityX = totalDx / elapsed * 1000f
-                val speed = maxOf(abs(velocityX), abs(avgVelocityX))
-                val threshold = size.width * SwipeDistanceFraction
-                if (abs(totalDx) >= threshold || speed >= SwipeVelocityThresholdPx) {
-                    onSwipeTabState.value(if (totalDx < 0f) +1 else -1)
-                }
-            },
-            onDragCancel = { },
-        )
-    }
     NavHost(
         navController = navController,
         startDestination = RouteKey.BOOKSHELF,
-        modifier = modifier.then(swipeModifier),
+        modifier = modifier,
         enterTransition = { fadeIn(animationSpec = tween(120)) },
         exitTransition = { fadeOut(animationSpec = tween(120)) },
         popEnterTransition = { fadeIn(animationSpec = tween(120)) },

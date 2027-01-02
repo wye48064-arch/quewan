@@ -189,13 +189,6 @@ fun GlasmioAppRoot() {
                         navController = navController,
                         featureInitializers = featureInitializers,
                         modifier = Modifier.fillMaxSize(),
-                        // 左右滑动切库：仅顶层三库且非搜索展开时可用（搜索是 state 非路由）；
-                        // 切库前 expand() 复位滚动收缩态，避免把收缩态带进新库
-                        swipeEnabled = isTabRoute && !searchActive,
-                        onSwipeTab = { delta ->
-                            navigationScrollState.expand()
-                            bottomBarState.onSwipeTab(delta)
-                        },
                     )
                 }
             },
