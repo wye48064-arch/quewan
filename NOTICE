@@ -16,3 +16,30 @@ quewan 第三方来源声明（NOTICE）
 3. Kyant0 AndroidLiquidGlass（io.github.kyant0:backdrop）
    - 用途：Backdrop 引擎版玻璃效果
    - 许可：Apache-2.0
+
+4. Legado / legado-new（https://github.com/Ktouls/legado-new）
+   - 许可：GPL-3.0（与本项目 LICENSE 兼容；quewan 整体按 GPL-3.0 发布）
+   - 用途与范围：`feature-legado-book` 模块（S2 复刻面）大量代码照搬或裁剪自 legado-new
+     的 `app/src/main`，主要包括
+       · 数据层：`data/entities`（Book/BookChapter/BookGroup/Bookmark/ReplaceRule/TxtTocRule 等）、
+         `data/dao`、`data/AppDatabase`（本仓库按 9 表精简）、`data/entities/rule`
+       · 解析与内容：`model/localBook`（LocalBook / TextFile / EpubFile / BaseLocalBookParse）、
+         `help/book`（BookHelp / BookExtensions / ContentProcessor / ContentHelp / BookContent）
+       · 配置：`help/config`（AppConfig / ReadBookConfig / ThemeConfig / LocalConfig / ReadTipConfig）
+       · 阅读器与目录：`ui/book/read/page/**`（ReadView / PageView / ContentTextView / PageDelegate /
+         provider / entities 等，正文本体逐字节照搬）、`model/ReadBook`、`ui/book/toc/**`
+       · 基础设施：`base/`、`lib/theme`、`lib/icu4j`、`ui/widget/**`、`help/coroutine`、
+         `help/PaintPool`、`utils/**`、`constant/**`
+       · 资源：`feature-legado-book/src/main/res/**`（strings/layout/drawable/menu/values 等，
+         其中 `values/strings.xml` 为 legado 全量）与 `assets/**`（`defaultData`、`bg`、`epub` 等）
+   - 修改说明：照搬文件在需要裁剪处均以 `TODO(1A-2)/TODO(1B)/TODO(Step2+)` 注释标明改动点
+     （典型：去掉书源联网 / TTS / 朗读 / 换源 / 漫画 / 书源相关 UI，`ChineseUtils` 改为恒等桩，
+     阅读页 `ReadBookActivity` 为 quewan 新写的薄胶水，未照搬 legado 的 1808 行原版）。
+     被修改文件仍沿用原文件名与包名（`io.legado.app.*`，本仓库固定 namespace）。
+   - 版权：上述文件的原始版权归 legado / legado-new 原作者所有，依 GPL-3.0 使用与再分发。
+
+5. legado-new 附带的子模块（同步照搬进本仓库 `modules/`）
+   - `modules:book`：me.ag2s epublib fork（EPUB 解析，见 `modules/book`），来自 legado-new/modules，
+     许可随上游（GPL-3.0 兼容）。
+   - `modules:rhino`：com.script Rhino 脚本引擎封装（见 `modules/rhino`），来自 legado-new/modules，
+     基于 Mozilla Rhino（MPL-2.0）封装，许可随上游。
