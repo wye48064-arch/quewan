@@ -6,6 +6,7 @@
 package io.legado.app.shelf
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -90,6 +91,8 @@ fun BookSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(BookSettingsPage.ROOT) }
+    // 子页（TXT规则/替换/书签/记录/关于）返回先回「书库设置」根，再返回才退出到设置页
+    BackHandler(enabled = page != BookSettingsPage.ROOT) { page = BookSettingsPage.ROOT }
 
     // 备份 = 复用书单同一套 JSON（ShelfStore.exportShelf / importShelf）
     val exportLauncher = rememberLauncherForActivityResult(

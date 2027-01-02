@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
@@ -100,6 +101,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -200,6 +202,14 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     var manageDeleteConfirm by remember { mutableStateOf(false) }
     var moveDialogOpen by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+
+    // 书架管理（多选态）时，返回/手势先退出多选态，不再直接 finish Activity（且重启后不会残留选择态）
+    BackHandler(enabled = manageMode) {
+        manageMode = false
+        manageSelected = emptySet()
+        manageDeleteConfirm = false
+        moveDialogOpen = false
+    }
 
     val shelfBooks = rawBooks ?: emptyList()
     val allBooks = sortShelf(shelfBooks, sort)
@@ -610,6 +620,19 @@ private fun ShelfPinnedPage(
                                             EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
                                         }
                                     }
+                                } else if (columns == 1) {
+                                    // 单列 = Legado 列表行（小封面 + 书名/作者/进度），不是大封面卡
+                                    shelfListItems(
+                                        books = tabBooks,
+                                        dark = dark,
+                                        showName = showName,
+                                        showUnread = showUnread,
+                                        manageMode = manageMode,
+                                        manageSelected = manageSelected,
+                                        onBookClick = onBookClick,
+                                        onBookLongClick = onBookLongClick,
+                                        onToggleSelect = onToggleSelect,
+                                    )
                                 } else {
                                     shelfBookItems(
                                         books = tabBooks,
@@ -839,6 +862,171 @@ private fun ShelfTopActions(
 
 // ---------------------------------------------------------------- 网格（Legado 骨架：无作者、无百分比）
 
+/** 单列列表行（Legado 列表样式）：小封面 62×88 + 书名 15sp + 作者 13sp + 进度/未读。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShelfListRow(
+    book: ShelfBookUi,
+    dark: Boolean,
+    showName: Boolean,
+    showUnread: Boolean,
+    manageMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enterIndex: Int = -1,
+) {
+    val colors = QuewanTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = tween(120),
+        label = "shelfRowPress",
+    )
+    val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (enterIndex >= 0 && enter.value < 1f) {
+            delay((enterIndex * 28).coerceAtMost(200).toLong())
+            enter.animateTo(1f, tween(260))
+        }
+    }
+    Row(
+        modifier
+            .graphicsLayer {
+                val e = enter.value
+                alpha = e
+                translationY = (1f - e) * 14.dp.toPx()
+                scaleX = scale * (0.98f + 0.02f * e)
+                scaleY = scale * (0.98f + 0.02f * e)
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .heightIn(min = 104.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 小封面 62×88（≈ 62dp 宽，Legado 列表 66×90）
+        Box(
+            Modifier
+                .width(62.dp)
+                .height(88.dp)
+                .clip(RoundedCornerShape(8.dp)),
+        ) {
+            CoverArea(book = book, dark = dark, watermarkSize = 22.sp)
+            FormatChip(
+                text = book.formatLabel,
+                dark = dark,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
+            )
+            if (showUnread && book.unreadCount > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .heightIn(min = 14.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(BadgeBg)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = if (book.unreadCount > 99) "99+" else book.unreadCount.toString(),
+                        style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
+            }
+            if (manageMode) {
+                ShelfSelectMark(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
+                )
+            }
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 12.dp, end = 4.dp),
+        ) {
+            if (showName) {
+                Text(
+                    text = book.name,
+                    style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (book.author.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = book.author,
+                    style = TextStyle(fontSize = 13.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = book.durChapterTitle.ifBlank { "未开始阅读" },
+                    style = TextStyle(fontSize = 13.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (showUnread && book.unreadCount > 0) {
+                    Text(
+                        text = "未读 ${book.unreadCount} 章",
+                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        color = colors.accent,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun LazyGridScope.shelfListItems(
+    books: List<ShelfBookUi>,
+    dark: Boolean,
+    showName: Boolean,
+    showUnread: Boolean,
+    manageMode: Boolean,
+    manageSelected: Set<String>,
+    onBookClick: (ShelfBookUi) -> Unit,
+    onBookLongClick: (ShelfBookUi) -> Unit,
+    onToggleSelect: (ShelfBookUi) -> Unit,
+) {
+    itemsIndexed(items = books, key = { _, b -> b.bookUrl }) { index, book ->
+        ShelfListRow(
+            book = book,
+            dark = dark,
+            showName = showName,
+            showUnread = showUnread,
+            manageMode = manageMode,
+            selected = manageSelected.contains(book.bookUrl),
+            enterIndex = index,
+            modifier = Modifier.animateItem(
+                fadeInSpec = tween(180),
+                fadeOutSpec = tween(150),
+                placementSpec = null,
+            ),
+            onClick = { if (manageMode) onToggleSelect(book) else onBookClick(book) },
+            onLongClick = { if (manageMode) onToggleSelect(book) else onBookLongClick(book) },
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 private fun LazyGridScope.shelfBookItems(
     books: List<ShelfBookUi>,
@@ -894,17 +1082,31 @@ private fun BookGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        shelfBookItems(
-            books = books,
-            dark = dark,
-            showName = showName,
-            showUnread = showUnread,
-            manageMode = manageMode,
-            manageSelected = manageSelected,
-            onBookClick = onBookClick,
-            onBookLongClick = onBookLongClick,
-            onToggleSelect = onToggleSelect,
-        )
+        if (columns == 1) {
+            shelfListItems(
+                books = books,
+                dark = dark,
+                showName = showName,
+                showUnread = showUnread,
+                manageMode = manageMode,
+                manageSelected = manageSelected,
+                onBookClick = onBookClick,
+                onBookLongClick = onBookLongClick,
+                onToggleSelect = onToggleSelect,
+            )
+        } else {
+            shelfBookItems(
+                books = books,
+                dark = dark,
+                showName = showName,
+                showUnread = showUnread,
+                manageMode = manageMode,
+                manageSelected = manageSelected,
+                onBookClick = onBookClick,
+                onBookLongClick = onBookLongClick,
+                onToggleSelect = onToggleSelect,
+            )
+        }
     }
 }
 
@@ -997,7 +1199,7 @@ private fun ShelfBookCard(
 
 /** 封面：渐变 + 首字水印兜底；epub 本地封面经 Glide 加载，就绪后 150ms 淡入。 */
 @Composable
-private fun CoverArea(book: ShelfBookUi, dark: Boolean) {
+private fun CoverArea(book: ShelfBookUi, dark: Boolean, watermarkSize: TextUnit = 40.sp) {
     val palette = shelfPalette(book.bookUrl, dark)
     Box(
         Modifier
@@ -1015,7 +1217,7 @@ private fun CoverArea(book: ShelfBookUi, dark: Boolean) {
         Text(
             text = book.name.trim().take(1),
             modifier = Modifier.align(Alignment.Center),
-            style = TextStyle(fontSize = 40.sp, fontWeight = FontWeight.Bold),
+            style = TextStyle(fontSize = watermarkSize, fontWeight = FontWeight.Bold),
             color = palette.ink.copy(alpha = if (dark) 0.20f else 0.22f),
             textAlign = TextAlign.Center,
         )

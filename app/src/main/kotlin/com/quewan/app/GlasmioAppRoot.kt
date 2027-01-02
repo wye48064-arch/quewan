@@ -76,6 +76,7 @@ import com.quewan.core.ui.component.BottomTab
 import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.theme.QuewanTheme
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -126,6 +127,17 @@ fun GlasmioAppRoot() {
 
     // 搜索态（不跳路由）：点搜索圆只展开搜索条/淡出底栏；搜索期间 selectedKey 保持当前库不变
     var searchActive by rememberSaveable { mutableStateOf(false) }
+    // 搜索条展开后再延迟 120ms 才 autoFocus：条子在 morph 动画中时 requestFocus 会落空 → 键盘不弹
+    var searchFocusArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(searchActive) {
+        if (searchActive) {
+            searchFocusArmed = false
+            delay(120)
+            searchFocusArmed = true
+        } else {
+            searchFocusArmed = false
+        }
+    }
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(""))
     }
@@ -265,7 +277,7 @@ fun GlasmioAppRoot() {
                     cancelLabel = "取消",
                     transition = searchTransition,
                     sourceBoundsInWindow = searchSourceBounds,
-                    autoFocus = true,
+                    autoFocus = searchFocusArmed,
                     handleBack = true,
                     results = { padding ->
                         // S1 结果占位：仅 query 非空且 active 时由库内调用

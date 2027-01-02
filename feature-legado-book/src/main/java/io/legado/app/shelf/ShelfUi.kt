@@ -384,7 +384,13 @@ internal fun ShelfDialog(
             backdrop = LocalGlassBackdrop.current,
             buttons = buttons,
             visible = visible,
-            content = content,
+            // 统一上下间距：GlasmioAlertDialog 内部 Column 为 spacedBy(10) + 内边距(8/24)，
+            // 这里给内容区上下各补 6dp → 标题→内容 = 内容→按钮 = 16dp（可滚内容滚到底也对称）
+            content = {
+                Column(Modifier.padding(top = 6.dp, bottom = 6.dp)) {
+                    content()
+                }
+            },
         )
     } else {
         AlertDialog(
@@ -436,7 +442,7 @@ internal fun ShelfOptionLabel(text: String) {
         text = text,
         style = TextStyle(fontSize = 12.sp),
         color = colors.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+        modifier = Modifier.padding(top = 2.dp),
     )
 }
 
@@ -462,13 +468,12 @@ internal fun ShelfLayoutDialog(
         confirmText = null,
         onDismiss = onDismiss,
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ShelfOptionLabel("列数")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShelfOptionChip("三列", columns != 1, { onColumns(3) })
                 ShelfOptionChip("单列", columns == 1, { onColumns(1) })
             }
-            Spacer(Modifier.height(10.dp))
             ShelfOptionLabel("显示")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("书名", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
@@ -478,7 +483,6 @@ internal fun ShelfLayoutDialog(
                     ShelfOptionChip(if (showName) "显示" else "隐藏", showName, { onShowName(!showName) })
                 }
             }
-            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("未读角标", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
                 if (glass) {
@@ -487,7 +491,6 @@ internal fun ShelfLayoutDialog(
                     ShelfOptionChip(if (showUnread) "显示" else "隐藏", showUnread, { onShowUnread(!showUnread) })
                 }
             }
-            Spacer(Modifier.height(10.dp))
             ShelfOptionLabel("排序")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShelfSort.entries.forEach { option ->
