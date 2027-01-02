@@ -127,7 +127,10 @@ object LocalBook {
     fun getContent(book: Book, chapter: BookChapter): String? {
         var content = try {
             when {
-                // TODO(1B): Umd/Pdf/Mobi 分支与 Epub 正文（HtmlFormatter）随阅读器恢复
+                book.isEpub -> {
+                    EpubFile.getContent(book, chapter)
+                }
+                // TODO(1B) 裁：UmdFile / PdfFile / MobiFile 分支（对应格式库未搬）
                 else -> {
                     TextFile.getContent(book, chapter)
                 }

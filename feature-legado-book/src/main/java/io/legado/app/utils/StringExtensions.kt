@@ -158,6 +158,25 @@ fun String.escapeForJs(): String {
 }
 
 /**
+ * 1B 恢复：URL 编码（legado 原文走 hutool URLEncodeUtil.encodeQuery，本项目不引 hutool）。
+ * 语义等价：保留 URL 结构字符与已有 %xx，其余按 UTF-8 百分号编码（供 EpubFile 里 img src 解析用）。
+ */
+fun String.encodeURI(): String {
+    val keep = "/:?#[]@!$&'()*+,;=-._~%"
+    val sb = StringBuilder()
+    for (ch in this) {
+        if (ch.code < 128 && (ch.isLetterOrDigit() || keep.indexOf(ch) >= 0)) {
+            sb.append(ch)
+        } else {
+            ch.toString().toByteArray(Charsets.UTF_8).forEach { b ->
+                sb.append('%').append(String.format("%02X", b))
+            }
+        }
+    }
+    return sb.toString()
+}
+
+/**
  * 将ip字符串转为InetAddress
  */
 fun String.parseIpsFromString(): List<InetAddress>? =

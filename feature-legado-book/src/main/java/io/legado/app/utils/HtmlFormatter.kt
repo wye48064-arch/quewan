@@ -33,5 +33,23 @@ object HtmlFormatter {
             .replace(lastRegex, "")
     }
 
-    // TODO(1B): formatKeepImg(html, redirectUrl) 依赖 AnalyzeUrl.paramPattern / NetworkUtils，随 AnalyzeUrl 一起恢复
+    /**
+     * 1B 恢复（Epub 正文提取刚需）：保留 <img> 标签的净化。
+     * TODO(1B) 化简：legado 原文用 AnalyzeUrl.paramPattern 拆 img url 的 "参数后缀" + NetworkUtils.getAbsoluteURL
+     *   拼绝对地址（这两个类属书源联网面，1B 未搬）。EpubFile 调用时 redirectUrl 恒为 null，故直接取原 src。
+     */
+    fun formatKeepImg(html: String?, redirectUrl: URL? = null): String {
+        html ?: return ""
+        val keepImgHtml = format(html, notImgHtmlRegex)
+        val matcher = formatImagePattern.matcher(keepImgHtml)
+        var appendPos = 0
+        val sb = StringBuilder()
+        while (matcher.find()) {
+            val src = matcher.group(1) ?: matcher.group(2) ?: matcher.group(3) ?: matcher.group(4) ?: ""
+            sb.append(keepImgHtml.substring(appendPos, matcher.start()), "<img src=\"$src\">")
+            appendPos = matcher.end()
+        }
+        if (appendPos < keepImgHtml.length) sb.append(keepImgHtml.substring(appendPos))
+        return sb.toString()
+    }
 }
