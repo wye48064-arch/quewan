@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -25,6 +26,7 @@ import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.ui.book.read.page.ContentTextView
 import io.legado.app.ui.book.read.page.ReadView
 import io.legado.app.ui.book.toc.TocActivity
 import io.legado.app.utils.setLightStatusBar
@@ -33,7 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
-    ReadView.CallBack, ReadBook.CallBack {
+    ReadView.CallBack, ReadBook.CallBack, ContentTextView.CallBack {
 
     override val binding: ActivityBookReadBinding by viewBinding(ActivityBookReadBinding::inflate)
     private val handler = Handler(Looper.getMainLooper())
@@ -115,6 +117,11 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         handler.removeCallbacksAndMessages(null)
     }
 
+    /** ReadBook 的回调可能来自 IO 协程，legado 原版用 lifecycleScope.launch / runOnUiThread 切主线程 */
+    private fun ui(block: () -> Unit) {
+        handler.post(block)
+    }
+
     private fun keepScreenOn(on: Boolean) {
         val isScreenOn =
             (window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
@@ -185,8 +192,10 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
     }
 
     override fun upContent(relativePosition: Int, resetPageOffset: Boolean, success: (() -> Unit)?) {
-        binding.readView.upContent(relativePosition, resetPageOffset)
-        success?.invoke()
+        ui {
+            binding.readView.upContent(relativePosition, resetPageOffset)
+            success?.invoke()
+        }
     }
 
 
@@ -197,15 +206,31 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
         }
     }
 
-    override fun upPageAnim(upRecorder: Boolean) = binding.readView.upPageAnim(upRecorder)
-    override fun pageChanged() = binding.readView.onPageChange()
+    override fun upPageAnim(upRecorder: Boolean) = ui { binding.readView.upPageAnim(upRecorder) }
+    override fun pageChanged() = ui { binding.readView.onPageChange() }
 
     override fun contentLoadFinish() {
         Log.i(TAG, "CONTENT_LOAD_FINISH chapter=${ReadBook.durChapterIndex} pos=${ReadBook.durChapterPos}")
     }
 
     override fun notifyBookChanged() = Unit // TODO(1B): 换源/删除书籍后的处理，1B 无换源
-    override fun cancelSelect() = binding.readView.cancelSelect()
+    override fun cancelSelect() = ui { binding.readView.cancelSelect() }
+
+    // ===== ContentTextView.CallBack（正文视图的尺寸/翻页状态取自 ReadView；选字相关 1B 留空）=====
+    override val headerHeight: Int get() = binding.readView.curPage.headerHeight
+    override val imgBgPaddingStart: Int get() = binding.readView.curPage.imgBgPaddingStart
+    override val pageFactory get() = binding.readView.pageFactory
+    override val pageDelegate get() = binding.readView.pageDelegate
+    override val isScroll: Boolean get() = binding.readView.isScroll
+    override var isSelectingSearchResult: Boolean = false
+    override fun onLongScreenshotTouchEvent(event: MotionEvent): Boolean =
+        binding.readView.onTouchEvent(event)
+    // TODO(1B): 选字手柄（cursor_left/right + TextActionMenu）未搬，选字/长按图片/点击图片回调均留空
+    override fun upSelectedStart(x: Float, y: Float, top: Float) = Unit
+    override fun upSelectedEnd(x: Float, y: Float) = Unit
+    override fun onCancelSelect() = binding.readView.cancelSelect()
+    override fun onImageLongPress(x: Float, y: Float, src: String) = Unit
+    override fun clickImg(src: String) = Unit
 
     companion object {
         const val TAG = "LegadoRead1B"

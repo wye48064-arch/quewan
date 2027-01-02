@@ -98,11 +98,19 @@ class LegadoInitProvider : ContentProvider() {
             }
             collectSamples(ctx, bookDir).forEach { file ->
                 try {
-                    val book = LocalBook.importFile(Uri.fromFile(file))
+                    // 1B 起自检必须是「非破坏性」的：LocalBook.importFile 对已存在的书会 delByBook + 重置
+                    // latestChapterTime（触发 isLocalModified），而自检与阅读器同在启动期跑，会把刚打开的书
+                    // 的目录清空（实测：阅读页停在「正在加载目录」、页脚 1/0）。故已入库的书只解析、不动库。
+                    val uri = Uri.fromFile(file)
+                    val existed = db.bookDao.getBook(uri.toString())
+                    val book = existed ?: LocalBook.importFile(uri)
                     val chapters = LocalBook.getChapterList(book)
-                    // legado 由界面层负责章节入库，自检直接落库以便核对持久化
-                    db.bookChapterDao.insert(*chapters.toTypedArray())
-                    book.save()
+                    // legado 由界面层负责章节入库；自检只在「书是新的」或「目录为空」时落库
+                    if (existed == null || db.bookChapterDao.getChapterCount(book.bookUrl) == 0) {
+                        db.bookChapterDao.delByBook(book.bookUrl)
+                        db.bookChapterDao.insert(*chapters.toTypedArray())
+                        book.save()
+                    }
                     Log.i(
                         TAG,
                         "PARSE_OK name=${book.name} type=${book.type} chapters=${chapters.size} " +
