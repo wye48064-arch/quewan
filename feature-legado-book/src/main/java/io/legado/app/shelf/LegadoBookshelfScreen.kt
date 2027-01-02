@@ -105,15 +105,16 @@ import kotlinx.coroutines.launch
 /**
  * 玻璃门控（UI 规范 §3.2/§3.4）：API≥31 + 液态玻璃开关开 + 引擎非 Backdrop。
  * 不满足时整页走 M3 实色件降级（位置/间距/触控区不变，版式零跳动）。
+ *
+ * ⚠ P0 止血（2027-01-02）：书架页位于 app 外壳 `GlasmioBackdropHost(sampledContent = QuewanNavHost)`
+ * 的采样层内，页内再嵌第二个 `GlasmioBackdropHost` 会让内层 RenderNode 进入外层采样树 →
+ * RenderNode 自引用成环 → `RenderNode::prepareTreeImpl ↔ SkiaDisplayList::prepareListAndChildren`
+ * 无限递归 → RenderThread `Fatal signal 11`（栈溢出，启动即崩）。
+ * 故本版**强制走 M3 降级分支**（恒 false，不组合任何 Glasmio 采样宿主）；玻璃按钮方案见下一轮提交。
  */
 @Composable
 private fun rememberShelfGlass(): Boolean {
-    val context = LocalContext.current
-    val switchOn = GlassSwitch.isEnabled
-    val engine by remember(context) {
-        SettingsRepository(context.applicationContext).glassEngineFlow
-    }.collectAsStateWithLifecycle(initialValue = SettingsRepository.ENGINE_GLASMIO)
-    return Build.VERSION.SDK_INT >= 31 && switchOn && engine != SettingsRepository.ENGINE_BACKDROP
+    return false // P0 止血：临时关闭页内 Glasmio 玻璃宿主（禁止在 sampledContent 内再嵌 GlasmioBackdropHost）
 }
 
 /**
