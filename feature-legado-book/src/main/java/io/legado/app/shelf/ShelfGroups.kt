@@ -14,7 +14,7 @@ data class ShelfTab(
  * 计算可见 Tab：
  * - 全部（BookGroup.IdAll = -1）：永远显示（空态也只有它 + 「本地」按需）；
  * - 本地（BookGroup.IdLocal = -2）：仅当库里存在本地书时显示；
- * - 自定义（bookGroupDao.flowAll() 的 groupId >= 0）：show == true 且组内有书才显示，按 order 升序。
+ * - 自定义（bookGroupDao.flowAll() 的 groupId >= 0）：show == true 即显示（空组也出现），按 order 升序。
  */
 fun buildShelfTabs(
     groups: List<BookGroup>,
@@ -23,7 +23,8 @@ fun buildShelfTabs(
     add(ShelfTab(BookGroup.IdAll, "全部"))
     if (books.any { it.isLocal }) add(ShelfTab(BookGroup.IdLocal, "本地"))
     groups.asSequence()
-        .filter { it.groupId >= 0 && it.show && books.any { b -> (b.group and it.groupId) != 0L } }
+        // 自定义分组：show == true 即显示（空组也出现 → 切进去是"这个分组还没有书"空态）
+        .filter { it.groupId >= 0 && it.show }
         .sortedBy { it.order }
         .forEach { add(ShelfTab(it.groupId, it.groupName.ifBlank { "分组${it.groupId}" }, isCustom = true)) }
 }

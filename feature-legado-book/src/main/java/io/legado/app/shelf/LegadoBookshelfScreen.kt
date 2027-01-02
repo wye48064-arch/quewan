@@ -131,6 +131,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.ui.book.read.ReadBookActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -168,8 +169,11 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     val glass = rememberShelfGlass()
     val scope = rememberCoroutineScope()
 
-    val rawBooks by remember { appDb.bookDao.flowAll() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    // 关键：在 Flow 里就转成 ShelfBookUi（data class 全字段 equals）。
+    // 不能直接 collect List<Book> —— Book.equals 只比 bookUrl，Compose state 结构相等 → 改 group 不重组（已踩）。
+    val rawBooks by remember {
+        appDb.bookDao.flowAll().map { list -> list.map { it.toShelfUi() } }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val groups by remember { appDb.bookGroupDao.flowAll() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -191,12 +195,13 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     var moveDialogOpen by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
-    val allBooks = remember(rawBooks, sort) { sortShelf(rawBooks.map { it.toShelfUi() }, sort) }
-    val tabs = remember(groups, rawBooks) { buildShelfTabs(groups, rawBooks.map { it.toShelfUi() }) }
+    val shelfBooks = rawBooks
+    val allBooks = sortShelf(shelfBooks, sort)
+    val tabs = buildShelfTabs(groups, shelfBooks)
     LaunchedEffect(tabs, selectedTabId) {
         if (tabs.none { it.id == selectedTabId }) selectedTabId = BookGroup.IdAll
     }
-    val books = remember(allBooks, selectedTabId) { filterShelfBooks(allBooks, selectedTabId) }
+    val books = filterShelfBooks(allBooks, selectedTabId)
 
     // 登记网格滚动状态给 Glasmio 底栏收缩（两条路径共用同一个 gridState）
     DisposableEffect(gridState) {
@@ -306,6 +311,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
+                hasAnyBooks = allBooks.isNotEmpty(),
                 manageMode = manageMode,
                 manageSelected = manageSelected,
                 callbacks = callbacks,
@@ -340,6 +346,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
+                hasAnyBooks = allBooks.isNotEmpty(),
                 manageMode = manageMode,
                 manageSelected = manageSelected,
                 callbacks = callbacks,
@@ -439,7 +446,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                     val g = dao.getByID(group.groupId) ?: return@launch
                     dao.delete(g)
                     // 组内书不删：清掉该分组位，书仍在「全部」
-                    rawBooks.filter { (it.group and g.groupId) != 0L }.forEach { b ->
+                    appDb.bookDao.all.filter { (it.group and g.groupId) != 0L }.forEach { b ->
                         b.group = b.group and g.groupId.inv()
                         appDb.bookDao.update(b)
                     }
@@ -523,6 +530,7 @@ private fun ShelfPinnedPage(
     importing: Boolean,
     dark: Boolean,
     gridState: LazyGridState,
+    hasAnyBooks: Boolean,
     manageMode: Boolean,
     manageSelected: Set<String>,
     callbacks: ShelfCallbacks,
@@ -579,7 +587,11 @@ private fun ShelfPinnedPage(
                     ) {
                         if (books.isEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
-                                EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+                                if (hasAnyBooks) {
+                                    EmptyGroupInGrid(dark = dark)
+                                } else {
+                                    EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+                                }
                             }
                         } else {
                             shelfBookItems(
@@ -686,6 +698,7 @@ private fun ShelfPage(
     importing: Boolean,
     dark: Boolean,
     gridState: LazyGridState,
+    hasAnyBooks: Boolean,
     manageMode: Boolean,
     manageSelected: Set<String>,
     callbacks: ShelfCallbacks,
@@ -742,7 +755,11 @@ private fun ShelfPage(
             )
         }
         if (books.isEmpty()) {
-            EmptyShelf(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+            if (hasAnyBooks) {
+                Box(Modifier.fillMaxWidth().padding(top = 48.dp)) { EmptyGroupInGrid(dark = dark) }
+            } else {
+                EmptyShelf(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+            }
         } else {
             BookGrid(
                 books = books,
@@ -1080,6 +1097,35 @@ private fun EmptyShelf(
         }
         // 底部渐变占位卡（落进玻璃底栏下方 → 底栏折射可见性验收点）
         EmptyGradientCards(dark = dark, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** 空分组的空态（库里其他分组还有书时）：无 CTA。 */
+@Composable
+private fun EmptyGroupInGrid(dark: Boolean) {
+    val colors = QuewanTheme.colors
+    Column(
+        Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+            contentDescription = null,
+            tint = TextTertiary,
+            modifier = Modifier.size(40.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "这个分组还没有书",
+            style = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+            color = colors.onSurface,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "书架管理里选中书 → 移动到该分组",
+            style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+            color = if (dark) TextSecondaryDark else TextSecondaryLight,
+        )
     }
 }
 
