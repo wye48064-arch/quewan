@@ -12,6 +12,8 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 26
+        // 1B：jsoup/glide 引用 JSR-305 注解类，release R8 需要 dontwarn（见 consumer-rules.pro）
+        consumerProguardFiles("consumer-rules.pro")
         // legado-new 的 AppConfig.getPrefUserAgent() 会拼 BuildConfig.Cronet_Main_Version（本项目无 Cronet，给占位常量）
         buildConfigField("String", "Cronet_Main_Version", "\"120.0.0.0\"")
     }
