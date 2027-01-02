@@ -21,6 +21,9 @@ object RouteKey {
     private val immersiveRoutePrefixes: List<String> = listOf(
         "reader/",
         "player/",
+        // S2.3：设置 / 书库设置 是二级内容页，不显示悬浮底栏（否则挡住设置项）
+        "settings",
+        "book_settings",
     )
 
     /** 判断路由是否为沉浸式页面（底栏需要隐藏）。 */

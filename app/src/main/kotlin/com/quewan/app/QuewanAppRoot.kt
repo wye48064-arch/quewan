@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -268,26 +270,19 @@ internal fun rememberBottomBarSelectionState(
  * 内容层 NavHost 抽为 [QuewanNavHost] 共享，两引擎复用同一批页面。
  */
 @Composable
-fun QuewanAppRoot(settingsRepository: SettingsRepository) {
-    // 引擎持久值：DataStore 流驱动；设置页写入后本 composable 重组，整树切换引擎。
-    // initial 与仓库默认值一致（GLASMIO）：首帧即按默认引擎装配，避免启动瞬间
-    // 先挂 Backdrop 再切 Glasmio 的整树闪变
-    val storedEngine by settingsRepository.glassEngineFlow
-        .collectAsState(initial = GlassEngine.GLASMIO.stored)
-    val engine = GlassEngine.fromStored(storedEngine)
-
-    // Glasmio 依赖 API 31+（AGSL 折射需 33）：更低版本一律回落 Backdrop 版
-    val effectiveEngine = if (Build.VERSION.SDK_INT >= 31) engine else GlassEngine.BACKDROP
-
+fun QuewanAppRoot() {
+    // S2.3：删除用户可切换的玻璃引擎（误触会崩且进不了 App）→ 固定默认 Glasmio，
+    // 仅按 API 回落（Glasmio 依赖 API 31+，低版本自动走 Backdrop 版）。
+    val effectiveEngine = if (Build.VERSION.SDK_INT >= 31) GlassEngine.GLASMIO else GlassEngine.BACKDROP
     when (effectiveEngine) {
-        GlassEngine.BACKDROP -> BackdropAppRoot(settingsRepository)
-        GlassEngine.GLASMIO -> GlasmioAppRoot(settingsRepository)
+        GlassEngine.BACKDROP -> BackdropAppRoot()
+        GlassEngine.GLASMIO -> GlasmioAppRoot()
     }
 }
 
 /** Backdrop 引擎版根结构：NavHost 为玻璃采样源，底栏由 core-ui.GlassSurface 输出。 */
 @Composable
-private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
+private fun BackdropAppRoot() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -318,7 +313,6 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
     ) {
         QuewanNavHost(
             navController = navController,
-            settingsRepository = settingsRepository,
             featureInitializers = featureInitializers,
             modifier = Modifier
                 .fillMaxSize()
@@ -357,7 +351,6 @@ private fun BackdropAppRoot(settingsRepository: SettingsRepository) {
 @Composable
 internal fun QuewanNavHost(
     navController: NavHostController,
-    settingsRepository: SettingsRepository,
     featureInitializers: List<FeatureInitializer>,
     modifier: Modifier = Modifier,
     /** 是否允许左右滑动切库（搜索展开/非三库页由调用方置 false，手势彻底不响应）。 */
@@ -427,9 +420,19 @@ internal fun QuewanNavHost(
                 onOpenSettings = { navController.navigate(RouteKey.SETTINGS) },
             )
         }
-        composable(route = RouteKey.SETTINGS) {
+        // 设置页：进入/退出用「右滑入 + 淡入」过渡（非 tab 页，底栏已隐藏），避免硬跳
+        composable(
+            route = RouteKey.SETTINGS,
+            enterTransition = {
+                slideInHorizontally(animationSpec = tween(220)) { it / 6 } + fadeIn(tween(200))
+            },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(200)) },
+            popExitTransition = {
+                slideOutHorizontally(animationSpec = tween(200)) { it / 6 } + fadeOut(tween(160))
+            },
+        ) {
             SettingsScreen(
-                settingsRepository = settingsRepository,
                 onBack = { navController.popBackStack() },
                 onOpenBookSettings = { navController.navigate(RouteKey.BOOK_SETTINGS) },
             )

@@ -21,13 +21,17 @@ class MainActivity : ComponentActivity() {
         val settingsRepository = SettingsRepository(applicationContext)
         setContent {
             QuewanTheme {
-                // 启动时从 DataStore 回灌玻璃开关持久值（内存态开关见 core-ui.GlassSwitch）
+                // S2.3 修复：用户误触「液态玻璃效果」开关后闪退且无法进入 —— 现已删除开关/引擎切换，
+                // 启动一律强制默认（玻璃开 + Glasmio；API<31 仍自动回落 Backdrop），
+                // 并把 DataStore 里可能残留的旧持久值重置为默认，保证升级安装可直接进入。
                 LaunchedEffect(Unit) {
-                    settingsRepository.glassEnabledFlow.collect { persisted ->
-                        GlassSwitch.update(persisted)
+                    GlassSwitch.update(true)
+                    runCatching {
+                        settingsRepository.setGlassEnabled(true)
+                        settingsRepository.setGlassEngine(SettingsRepository.ENGINE_GLASMIO)
                     }
                 }
-                QuewanAppRoot(settingsRepository = settingsRepository)
+                QuewanAppRoot()
             }
         }
     }

@@ -1,8 +1,14 @@
 package com.quewan.app
 
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -105,7 +111,7 @@ import kotlinx.coroutines.launch
  * 引擎可用性：仅 API 31+ 由 [QuewanAppRoot] 分流进入，31 以下自动回落 Backdrop 版。
  */
 @Composable
-fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
+fun GlasmioAppRoot() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -169,7 +175,6 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                 ) {
                     QuewanNavHost(
                         navController = navController,
-                        settingsRepository = settingsRepository,
                         featureInitializers = featureInitializers,
                         modifier = Modifier.fillMaxSize(),
                         // 左右滑动切库：仅顶层三库且非搜索展开时可用（搜索是 state 非路由）；
@@ -188,7 +193,13 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                 // - p≥0.30（alpha 已 0）后直接从组合移除：不再绘制/采样双层玻璃（消除叠影 +
                 //   过渡期只渲染"搜索条+键盘"两层，帧率收益点）；关闭时 p 回落到 <0.30 才回来淡入。
                 // - 搜索期间保留指针屏蔽（防误触隐形底栏）。
-                if (showBottomBar && barComposed) {
+                // S2.3：底栏显隐加淡入淡出+轻滑（设置/书库设置页隐藏底栏，避免挡设置项）
+                AnimatedVisibility(
+                    visible = showBottomBar && barComposed,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
+                    exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 3 },
+                ) {
                     GlasmioBottomBar(
                         selectedKey = bottomBarState.selectedKey,
                         pendingMotion = bottomBarState.pendingMotion,
@@ -212,7 +223,6 @@ fun GlasmioAppRoot(settingsRepository: SettingsRepository) {
                             if (key == RouteKey.SEARCH) searchSourceBounds = bounds
                         },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             .then(
                                 if (searchActive) {
                                     Modifier.pointerInput(Unit) {

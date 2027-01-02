@@ -10,6 +10,8 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -52,6 +54,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,6 +134,7 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.ui.book.read.ReadBookActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -171,9 +175,11 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
 
     // 关键：在 Flow 里就转成 ShelfBookUi（data class 全字段 equals）。
     // 不能直接 collect List<Book> —— Book.equals 只比 bookUrl，Compose state 结构相等 → 改 group 不重组（已踩）。
+    // initial = null → Loading 态：首帧（Room Flow 未到）不渲染空态，避免"闪空书架"
     val rawBooks by remember {
         appDb.bookDao.flowAll().map { list -> list.map { it.toShelfUi() } }
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = null as List<ShelfBookUi>?)
+    val loading = rawBooks == null
     val groups by remember { appDb.bookGroupDao.flowAll() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -195,7 +201,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     var moveDialogOpen by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
-    val shelfBooks = rawBooks
+    val shelfBooks = rawBooks ?: emptyList()
     val allBooks = sortShelf(shelfBooks, sort)
     val tabs = buildShelfTabs(groups, shelfBooks)
     LaunchedEffect(tabs, selectedTabId) {
@@ -296,7 +302,8 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     Box(Modifier.fillMaxSize().background(colors.background)) {
         if (glass) {
             ShelfPinnedPage(
-                books = books,
+                allBooks = allBooks,
+                loading = loading,
                 tabs = tabs,
                 selectedTabId = selectedTabId,
                 onSelectTab = { selectedTabId = it },
@@ -332,6 +339,7 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
         } else {
             ShelfPage(
                 books = books,
+                loading = loading,
                 tabs = tabs,
                 selectedTabId = selectedTabId,
                 onSelectTab = { selectedTabId = it },
@@ -518,7 +526,8 @@ private fun importSummary(result: ShelfImportResult): String = when {
 
 @Composable
 private fun ShelfPinnedPage(
-    books: List<ShelfBookUi>,
+    allBooks: List<ShelfBookUi>,
+    loading: Boolean,
     tabs: List<ShelfTab>,
     selectedTabId: Long,
     onSelectTab: (Long) -> Unit,
@@ -543,6 +552,7 @@ private fun ShelfPinnedPage(
     onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     val colors = QuewanTheme.colors
+    val books = filterShelfBooks(allBooks, selectedTabId)
     // 模糊/回弹进度源：对象直传（走 GlasmioPageBody 的 motion 分支：derivedStateOf + spring + overscroll）
     val transition = rememberGlasmioTitleTransitionState(
         state = gridState,
@@ -572,39 +582,48 @@ private fun ShelfPinnedPage(
                 backdrop = pageBackdrop,
                 showScrollBar = false,
                 content = { padding ->
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        state = gridState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 8.dp,
-                            end = 8.dp,
-                            top = padding.calculateTopPadding(),
-                            bottom = 106.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (books.isEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
-                                if (hasAnyBooks) {
-                                    EmptyGroupInGrid(dark = dark)
+                    if (loading) {
+                        // 首帧 Room Flow 未到：不渲染空态/网格（避免闪"空书架"）
+                        Box(Modifier.fillMaxSize())
+                    } else {
+                        // 分组 Tab 切换用 180ms 交叉淡入，避免硬切
+                        Crossfade(targetState = selectedTabId, animationSpec = tween(180), label = "shelfTab") { tabId ->
+                            val tabBooks = filterShelfBooks(allBooks, tabId)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(columns),
+                                state = gridState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 8.dp,
+                                    end = 8.dp,
+                                    top = padding.calculateTopPadding(),
+                                    bottom = 106.dp,
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (tabBooks.isEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
+                                        if (hasAnyBooks) {
+                                            EmptyGroupInGrid(dark = dark)
+                                        } else {
+                                            EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+                                        }
+                                    }
                                 } else {
-                                    EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
+                                    shelfBookItems(
+                                        books = tabBooks,
+                                        dark = dark,
+                                        showName = showName,
+                                        showUnread = showUnread,
+                                        manageMode = manageMode,
+                                        manageSelected = manageSelected,
+                                        onBookClick = onBookClick,
+                                        onBookLongClick = onBookLongClick,
+                                        onToggleSelect = onToggleSelect,
+                                    )
                                 }
                             }
-                        } else {
-                            shelfBookItems(
-                                books = books,
-                                dark = dark,
-                                showName = showName,
-                                showUnread = showUnread,
-                                manageMode = manageMode,
-                                manageSelected = manageSelected,
-                                onBookClick = onBookClick,
-                                onBookLongClick = onBookLongClick,
-                                onToggleSelect = onToggleSelect,
-                            )
                         }
                     }
                 },
@@ -685,6 +704,7 @@ private fun ShelfPinnedActions(
 @Composable
 private fun ShelfPage(
     books: List<ShelfBookUi>,
+    loading: Boolean,
     tabs: List<ShelfTab>,
     selectedTabId: Long,
     onSelectTab: (Long) -> Unit,
@@ -751,7 +771,9 @@ private fun ShelfPage(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
             )
         }
-        if (books.isEmpty()) {
+        if (loading) {
+            // 首帧未到：不渲染空态
+        } else if (books.isEmpty()) {
             if (hasAnyBooks) {
                 Box(Modifier.fillMaxWidth().padding(top = 48.dp)) { EmptyGroupInGrid(dark = dark) }
             } else {
@@ -829,7 +851,7 @@ private fun LazyGridScope.shelfBookItems(
     onBookLongClick: (ShelfBookUi) -> Unit,
     onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
-    items(items = books, key = { it.bookUrl }) { book ->
+    itemsIndexed(items = books, key = { _, b -> b.bookUrl }) { index, book ->
         ShelfBookCard(
             book = book,
             dark = dark,
@@ -837,6 +859,7 @@ private fun LazyGridScope.shelfBookItems(
             showUnread = showUnread,
             manageMode = manageMode,
             selected = manageSelected.contains(book.bookUrl),
+            enterIndex = index,
             modifier = Modifier.animateItem(
                 fadeInSpec = tween(180),
                 fadeOutSpec = tween(150),
@@ -897,6 +920,7 @@ private fun ShelfBookCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enterIndex: Int = -1,
 ) {
     val colors = QuewanTheme.colors
     val interaction = remember { MutableInteractionSource() }
@@ -906,11 +930,22 @@ private fun ShelfBookCard(
         animationSpec = tween(120),
         label = "shelfCardPress",
     )
+    // 入场动画（首次进入/切组）：alpha 0→1 + 上移 14dp→0 + scale 0.98→1，按 index 错峰（≤200ms）
+    val enter = remember { Animatable(if (enterIndex >= 0) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (enterIndex >= 0 && enter.value < 1f) {
+            delay((enterIndex * 28).coerceAtMost(200).toLong())
+            enter.animateTo(1f, tween(260))
+        }
+    }
     Column(
         modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val e = enter.value
+                alpha = e
+                translationY = (1f - e) * 14.dp.toPx()
+                scaleX = scale * (0.98f + 0.02f * e)
+                scaleY = scale * (0.98f + 0.02f * e)
             }
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
