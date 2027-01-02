@@ -6,6 +6,7 @@ package io.legado.app.shelf
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,7 +128,9 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioTitleTransitionState
 import io.github.neoruaa.glasmio.ui.GlasmioTopBar
 import io.github.neoruaa.glasmio.ui.GlasmioTopBarStyle
 import io.legado.app.data.appDb
+import io.legado.app.data.entities.BookGroup
 import io.legado.app.ui.book.read.ReadBookActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -149,14 +154,11 @@ private fun rememberShelfGlass(): Boolean {
 }
 
 /**
- * 书库页（Step 1C）。由 `LegadoBookInitializer` 注册到 `RouteKey.BOOKSHELF`。
+ * 书库页（S2.2）。由 `LegadoBookInitializer` 注册到 `RouteKey.BOOKSHELF`。
  *
- * 两条显示路径（由 [rememberShelfGlass] 门控）：
- * - `glass == true` → [ShelfPinnedPage]：Glasmio 官方 `GlasmioPinnedPage`（固定玻璃顶栏 + 折叠大标题 + 顶部模糊带），
- *   顶栏 3 枚按钮用 PinnedPage 自己的 pageBackdrop（不传 sampleBackdrop=false、不自建宿主）；
- * - `glass == false` → [ShelfPage]：原 M3 实色布局原样保留（版式零跳动）。
- * 排序菜单 = 原生 GlasmioMenu（圆钮 morph 展开，backdrop = LocalGlassBackdrop.current = pageBackdrop）；
- * 删除确认 = 原生 GlasmioAlertDialog（独立窗口）；glass == false 的降级路径仍用 M3 菜单/弹窗。
+ * 两条显示路径（[rememberShelfGlass] 门控）：glass → [ShelfPinnedPage]（GlasmioPageBody + TopBar
+ * CompactLargeTitle + ProgressiveBlur）；!glass → [ShelfPage]（M3 实色降级）。
+ * 顶栏右 2 枚玻璃圆钮：⊕（添加）/ ⋮（溢出）；排序迁入 ⋮ 菜单顶部 chip 行；分组 Tab 在工作区顶部。
  */
 @Composable
 fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
@@ -164,21 +166,38 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     val colors = QuewanTheme.colors
     val dark = isSystemInDarkTheme()
     val glass = rememberShelfGlass()
+    val scope = rememberCoroutineScope()
 
-    // Room Flow：书籍增删/阅读进度回写（durChapterTime/durChapterIndex）自动刷新
     val rawBooks by remember { appDb.bookDao.flowAll() }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    var sort by rememberSaveable { mutableStateOf(ShelfSort.RECENT_READ) }
+    val groups by remember { appDb.bookGroupDao.flowAll() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    // 偏好（AppConfig 持久化：杀进程后保持）
+    var sort by remember { mutableStateOf(ShelfPrefs.sort()) }
+    var columns by remember { mutableStateOf(ShelfPrefs.columns()) }
+    var showName by remember { mutableStateOf(ShelfPrefs.showName()) }
+    var showUnread by remember { mutableStateOf(ShelfPrefs.showUnread()) }
+
+    var selectedTabId by rememberSaveable { mutableStateOf(BookGroup.IdAll) }
     var importing by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ShelfBookUi?>(null) }
-    val scope = rememberCoroutineScope()
+    var layoutOpen by remember { mutableStateOf(false) }
+    var groupManageOpen by remember { mutableStateOf(false) }
+    var logsOpen by remember { mutableStateOf(false) }
+    var manageMode by remember { mutableStateOf(false) }
+    var manageSelected by remember { mutableStateOf(setOf<String>()) }
+    var manageDeleteConfirm by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
-    val books = remember(rawBooks, sort) {
-        sortShelf(rawBooks.map { it.toShelfUi() }, sort)
+    val allBooks = remember(rawBooks, sort) { sortShelf(rawBooks.map { it.toShelfUi() }, sort) }
+    val tabs = remember(groups, rawBooks) { buildShelfTabs(groups, rawBooks.map { it.toShelfUi() }) }
+    LaunchedEffect(tabs, selectedTabId) {
+        if (tabs.none { it.id == selectedTabId }) selectedTabId = BookGroup.IdAll
     }
+    val books = remember(allBooks, selectedTabId) { filterShelfBooks(allBooks, selectedTabId) }
 
-    // 登记网格滚动状态给 Glasmio 底栏收缩（PinnedPage / M3 两路径共用同一个 gridState）
+    // 登记网格滚动状态给 Glasmio 底栏收缩（两条路径共用同一个 gridState）
     DisposableEffect(gridState) {
         PageScrollBus.attach(gridState)
         onDispose { PageScrollBus.detach(gridState) }
@@ -197,6 +216,66 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     }
     val launchImport: () -> Unit = { picker.launch(arrayOf("*/*")) }
 
+    // 导出 / 导入书单（SAF）
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val nameById = groups.associate { it.groupId to it.groupName }
+                val rows = books.map { b ->
+                    val gid = groups.firstOrNull { (b.group and it.groupId) != 0L }?.groupId ?: 0L
+                    ShelfStore.ShelfExportRow(b.bookUrl, b.name, b.author, gid, nameById[gid] ?: "")
+                }
+                runCatching { ShelfStore.exportShelf(context, uri, rows) }
+                    .onSuccess { Toast.makeText(context, "已导出 ${it} 本", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+    val importListLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching { ShelfStore.importShelf(context, uri) }
+                    .onSuccess { (updated, skipped) ->
+                        Toast.makeText(context, "书单导入：更新 $updated 本，跳过 $skipped 本", Toast.LENGTH_SHORT).show()
+                    }
+                    .onFailure { Toast.makeText(context, "导入书单失败：${it.message}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    val updateToc: () -> Unit = {
+        val targets = books.map { it.bookUrl }
+        if (targets.isEmpty()) {
+            Toast.makeText(context, "当前分组没有书", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "正在更新目录（${targets.size} 本）…", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val (ok, fail) = ShelfStore.updateToc(targets)
+                Log.i("ShelfToc", "UPDATE_TOC ok=$ok fail=$fail")
+                Toast.makeText(context, "更新目录：成功 $ok，失败 $fail", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val callbacks = ShelfCallbacks(
+        onOpenSettings = onOpenSettings,
+        onAddLocal = launchImport,
+        onUpdateToc = updateToc,
+        onOpenGroupManage = { groupManageOpen = true },
+        onOpenLayout = { layoutOpen = true },
+        onEnterManage = {
+            manageMode = true
+            manageSelected = emptySet()
+        },
+        onExport = { exportLauncher.launch("quewan-bookshelf.json") },
+        onImportList = { importListLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+        onOpenLogs = { logsOpen = true },
+    )
+
     val confirmDelete: () -> Unit = {
         val target = pendingDelete
         pendingDelete = null
@@ -207,43 +286,189 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
             }
         }
     }
-    val openBook: (ShelfBookUi) -> Unit = { book -> openReader(context, book) }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
         if (glass) {
             ShelfPinnedPage(
                 books = books,
+                tabs = tabs,
+                selectedTabId = selectedTabId,
+                onSelectTab = { selectedTabId = it },
                 sort = sort,
+                onSort = {
+                    sort = it
+                    ShelfPrefs.setSort(it)
+                },
+                columns = columns,
+                showName = showName,
+                showUnread = showUnread,
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
-                pendingDelete = pendingDelete,
-                onDismissDelete = { pendingDelete = null },
-                onConfirmDelete = confirmDelete,
-                onSort = { sort = it },
-                onImport = launchImport,
-                onOpenSettings = onOpenSettings,
-                onBookClick = openBook,
+                manageMode = manageMode,
+                manageSelected = manageSelected,
+                callbacks = callbacks,
+                onExitManage = {
+                    manageMode = false
+                    manageSelected = emptySet()
+                },
+                onSelectAll = { manageSelected = books.map { it.bookUrl }.toSet() },
+                onDeleteSelected = { manageDeleteConfirm = true },
+                onBookClick = { book -> openReader(context, book) },
                 onBookLongClick = { book -> pendingDelete = book },
+                onToggleSelect = { book ->
+                    manageSelected = if (book.bookUrl in manageSelected) manageSelected - book.bookUrl
+                    else manageSelected + book.bookUrl
+                },
             )
         } else {
             ShelfPage(
                 books = books,
+                tabs = tabs,
+                selectedTabId = selectedTabId,
+                onSelectTab = { selectedTabId = it },
                 sort = sort,
+                onSort = {
+                    sort = it
+                    ShelfPrefs.setSort(it)
+                },
+                columns = columns,
+                showName = showName,
+                showUnread = showUnread,
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
-                pendingDelete = pendingDelete,
-                onDismissDelete = { pendingDelete = null },
-                onConfirmDelete = confirmDelete,
-                onSort = { sort = it },
-                onImport = launchImport,
-                onOpenSettings = onOpenSettings,
-                onBookClick = openBook,
+                manageMode = manageMode,
+                manageSelected = manageSelected,
+                callbacks = callbacks,
+                onExitManage = {
+                    manageMode = false
+                    manageSelected = emptySet()
+                },
+                onSelectAll = { manageSelected = books.map { it.bookUrl }.toSet() },
+                onDeleteSelected = { manageDeleteConfirm = true },
+                onBookClick = { book -> openReader(context, book) },
                 onBookLongClick = { book -> pendingDelete = book },
+                onToggleSelect = { book ->
+                    manageSelected = if (book.bookUrl in manageSelected) manageSelected - book.bookUrl
+                    else manageSelected + book.bookUrl
+                },
             )
         }
     }
+
+    // ---------------- 弹窗（玻璃路径用原生 Glasmio 组件；!glass 走 M3） ----------------
+    val glassBackdrop: Backdrop? = if (glass) LocalGlassBackdrop.current else null
+    pendingDelete?.let { book ->
+        ShelfDeleteDialog(
+            book = book,
+            glass = glass,
+            backdrop = glassBackdrop,
+            onDismiss = { pendingDelete = null },
+            onConfirm = confirmDelete,
+        )
+    }
+    if (layoutOpen) {
+        ShelfLayoutDialog(
+            glass = glass,
+            columns = columns,
+            showName = showName,
+            showUnread = showUnread,
+            sort = sort,
+            onColumns = {
+                columns = it
+                ShelfPrefs.setColumns(it)
+            },
+            onShowName = {
+                showName = it
+                ShelfPrefs.setShowName(it)
+            },
+            onShowUnread = {
+                showUnread = it
+                ShelfPrefs.setShowUnread(it)
+            },
+            onSort = {
+                sort = it
+                ShelfPrefs.setSort(it)
+            },
+            onDismiss = { layoutOpen = false },
+        )
+    }
+    if (groupManageOpen) {
+        ShelfGroupManageDialog(
+            glass = glass,
+            groups = groups.filter { it.groupId >= 0 }.sortedBy { it.order },
+            onCreate = { name ->
+                scope.launch(Dispatchers.IO) {
+                    val dao = appDb.bookGroupDao
+                    if (dao.getByName(name) != null) {
+                        withContextMain { Toast.makeText(context, "同名分组已存在", Toast.LENGTH_SHORT).show() }
+                    } else {
+                        val order = (dao.all.maxOfOrNull { it.order } ?: 0) + 1
+                        dao.insert(
+                            BookGroup(
+                                groupId = dao.getUnusedId(),
+                                groupName = name,
+                                order = order,
+                                show = true,
+                            ),
+                        )
+                    }
+                }
+            },
+            onRename = { group, name ->
+                scope.launch(Dispatchers.IO) {
+                    val g = appDb.bookGroupDao.getByID(group.groupId) ?: return@launch
+                    g.groupName = name
+                    appDb.bookGroupDao.update(g)
+                }
+            },
+            onToggleShow = { group, show ->
+                scope.launch(Dispatchers.IO) {
+                    val g = appDb.bookGroupDao.getByID(group.groupId) ?: return@launch
+                    g.show = show
+                    appDb.bookGroupDao.update(g)
+                }
+            },
+            onDelete = { group ->
+                scope.launch(Dispatchers.IO) {
+                    val dao = appDb.bookGroupDao
+                    val g = dao.getByID(group.groupId) ?: return@launch
+                    dao.delete(g)
+                    // 组内书不删：清掉该分组位，书仍在「全部」
+                    rawBooks.filter { (it.group and g.groupId) != 0L }.forEach { b ->
+                        b.group = b.group and g.groupId.inv()
+                        appDb.bookDao.update(b)
+                    }
+                }
+            },
+            onDismiss = { groupManageOpen = false },
+        )
+    }
+    if (logsOpen) {
+        ShelfLogsDialog(glass = glass, onDismiss = { logsOpen = false })
+    }
+    if (manageDeleteConfirm) {
+        ShelfManageDeleteDialog(
+            glass = glass,
+            count = manageSelected.size,
+            onConfirm = {
+                manageDeleteConfirm = false
+                val urls = manageSelected.toList()
+                scope.launch {
+                    ShelfStore.deleteMany(urls)
+                    manageMode = false
+                    manageSelected = emptySet()
+                }
+            },
+            onDismiss = { manageDeleteConfirm = false },
+        )
+    }
+}
+
+/** 把一段 UI 操作切回主线程执行。 */
+private suspend fun withContextMain(block: () -> Unit) {
+    kotlinx.coroutines.withContext(Dispatchers.Main) { block() }
 }
 
 private fun openReader(context: Context, book: ShelfBookUi) {
@@ -268,204 +493,190 @@ private fun importSummary(result: ShelfImportResult): String = when {
 @Composable
 private fun ShelfPinnedPage(
     books: List<ShelfBookUi>,
+    tabs: List<ShelfTab>,
+    selectedTabId: Long,
+    onSelectTab: (Long) -> Unit,
     sort: ShelfSort,
+    onSort: (ShelfSort) -> Unit,
+    columns: Int,
+    showName: Boolean,
+    showUnread: Boolean,
     importing: Boolean,
     dark: Boolean,
     gridState: LazyGridState,
-    pendingDelete: ShelfBookUi?,
-    onDismissDelete: () -> Unit,
-    onConfirmDelete: () -> Unit,
-    onSort: (ShelfSort) -> Unit,
-    onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
+    manageMode: Boolean,
+    manageSelected: Set<String>,
+    callbacks: ShelfCallbacks,
+    onExitManage: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
+    onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     val colors = QuewanTheme.colors
-    // 模糊/回弹进度源：直接传对象（GlasmioTitleTransitionState : () -> Float），
-    // 走 GlasmioPageBody 的 motion 分支（derivedStateOf + spring + overscroll 回弹联动），
-    // 不再包 lambda（lambda 会落到 fallback 的 rememberGlasmioHeaderReveal + maxOf，模糊生硬）。
-    // mode = OnScroll：大标题 item 已删，默认 Large 的折叠阈值取 item 0（第一排书卡）高度，
-    // 短列表/小滚动几乎不触发模糊；OnScroll 让「滚动即显影 + 下拉回弹也显影」的顶部模糊带生效。
+    // 模糊/回弹进度源：对象直传（走 GlasmioPageBody 的 motion 分支：derivedStateOf + spring + overscroll）
     val transition = rememberGlasmioTitleTransitionState(
         state = gridState,
         mode = GlasmioTitleMode.OnScroll,
     )
-    // 页面采样层：GlasmioPageBody 把 content 录进 pageBackdrop，顶栏玻璃按钮 + 顶栏模糊带采样它
-    // （sibling，不 Provide 给 content，不用 GlasmioBackdropHost → 不成环）
     val pageBackdrop = rememberLayerBackdrop()
-    // = glasmioPageHeaderInsets（库内 internal）：状态栏 + 顶部字幕条
     val headerInsets = WindowInsets.statusBars.union(WindowInsets.captionBar.only(WindowInsetsSides.Top))
-    val toolbarHeight = headerInsets.asPaddingValues().calculateTopPadding() + 62.dp
-    val pagePadding = remember(toolbarHeight) {
+    val headerTop = headerInsets.asPaddingValues().calculateTopPadding()
+    // 顶栏 54dp（CompactLargeTitle 行）+ 分组 Tab 36dp（仍在 62+34=96dp 渐进模糊带内）
+    val pagePadding = remember(headerTop) {
         PaddingValues(
             start = 0.dp,
-            top = toolbarHeight + 10.dp,
+            top = headerTop + 54.dp + 36.dp + 8.dp,
             end = 0.dp,
             bottom = 106.dp, // 18 手势 + 64 底栏 + 8 边距 + 16 呼吸
         )
     }
-    // ProgressiveBlur：顶栏模糊带 = 「越往上越糊、向下渐清晰」的 34dp 渐变带（无硬边），
-    // 且 GlasmioPageBody 据此自动给内容加 scrollEdgeContentFade（内容在顶栏下缘渐隐）。
-    // 不设则默认 UIKit = 均匀薄膜 + clip 直边（即上一版的硬线）。
+    // ProgressiveBlur：顶栏模糊带 34dp 渐变（无硬边）+ 内容在顶栏下缘渐隐
     CompositionLocalProvider(LocalGlasmioTopBarEffect provides GlasmioTopBarEffect.ProgressiveBlur) {
         Box(Modifier.fillMaxSize()) {
             GlasmioPageBody(
                 contentPadding = pagePadding,
                 scrollBarState = gridState,
-                topBarBlurProgress = transition, // 直传对象（不包 { transition() }）
+                topBarBlurProgress = transition,
                 modifier = Modifier.fillMaxSize(),
                 backgroundColor = colors.background,
                 backdrop = pageBackdrop,
                 showScrollBar = false,
                 content = { padding ->
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Fixed(columns),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 8.dp,
                             end = 8.dp,
-                            top = padding.calculateTopPadding(), // = headerTop + 62dp + 10dp，避让顶栏
+                            top = padding.calculateTopPadding(),
                             bottom = 106.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        // 大标题 item 已移除：标题由 GlasmioTopBar(CompactLargeTitle) 单行承担
                         if (books.isEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "shelf-empty") {
-                                EmptyShelfInGrid(dark = dark, importing = importing, onImport = onImport)
+                                EmptyShelfInGrid(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
                             }
                         } else {
-                            shelfBookItems(books, dark, onBookClick, onBookLongClick)
+                            shelfBookItems(
+                                books = books,
+                                dark = dark,
+                                showName = showName,
+                                showUnread = showUnread,
+                                manageMode = manageMode,
+                                manageSelected = manageSelected,
+                                onBookClick = onBookClick,
+                                onBookLongClick = onBookLongClick,
+                                onToggleSelect = onToggleSelect,
+                            )
                         }
                     }
                 },
             )
             CompositionLocalProvider(LocalGlassBackdrop provides pageBackdrop) {
-                GlasmioTopBar(
-                    title = "书库",
-                    modifier = Modifier
+                Column(
+                    Modifier
                         .fillMaxWidth()
                         .windowInsetsPadding(headerInsets)
                         .align(Alignment.TopCenter),
-                    style = GlasmioTopBarStyle.CompactLargeTitle,
-                    actions = {
-                        ShelfPinnedActions(
-                            booksNotEmpty = books.isNotEmpty(),
-                            importing = importing,
-                            sort = sort,
-                            onSort = onSort,
-                            onImport = onImport,
-                            onOpenSettings = onOpenSettings,
+                ) {
+                    GlasmioTopBar(
+                        title = "书库",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = GlasmioTopBarStyle.CompactLargeTitle,
+                        actions = {
+                            ShelfPinnedActions(
+                                booksNotEmpty = books.isNotEmpty(),
+                                importing = importing,
+                                sort = sort,
+                                onSort = onSort,
+                                callbacks = callbacks,
+                            )
+                        },
+                        actionsStyle = GlasmioToolbarActionStyle.Separated,
+                    )
+                    if (manageMode) {
+                        ShelfManageBar(
+                            selectedCount = manageSelected.size,
+                            totalCount = books.size,
+                            onSelectAll = onSelectAll,
+                            onDelete = onDeleteSelected,
+                            onCancel = onExitManage,
+                            modifier = Modifier.padding(start = 4.dp),
                         )
-                    },
-                    actionsStyle = GlasmioToolbarActionStyle.Separated,
-                )
+                    } else {
+                        ShelfGroupTabs(
+                            tabs = tabs,
+                            selectedId = selectedTabId,
+                            onSelect = onSelectTab,
+                            onLongPress = callbacks.onOpenGroupManage,
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }
-
-    pendingDelete?.let { book ->
-        // 原生 GlasmioAlertDialog（独立窗口，不采样到自己）；backdrop 取外壳 host 的全局玻璃源
-        ShelfDeleteDialog(
-            book = book,
-            glass = true,
-            backdrop = LocalGlassBackdrop.current,
-            onDismiss = onDismissDelete,
-            onConfirm = onConfirmDelete,
-        )
-    }
 }
 
-/** 顶栏 3 枚玻璃圆钮（48dp）：走 PinnedPage 提供的 pageBackdrop（不传 sampleBackdrop=false）。 */
+/** 顶栏右 2 枚 48dp 玻璃圆钮：⊕（添加）/ ⋮（溢出）；走 pageBackdrop（不传 sampleBackdrop=false）。 */
 @Composable
 private fun ShelfPinnedActions(
     booksNotEmpty: Boolean,
     importing: Boolean,
     sort: ShelfSort,
     onSort: (ShelfSort) -> Unit,
-    onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
+    callbacks: ShelfCallbacks,
 ) {
-    val colors = QuewanTheme.colors
-    if (booksNotEmpty) {
-        var expanded by remember { mutableStateOf(false) }
-        // 原生 GlasmioMenu（morphFromAnchor 默认 true）：圆钮液态形变成玻璃菜单面板；
-        // backdrop = LocalGlassBackdrop.current → here = PinnedPage 的 pageBackdrop（不采样自身）
-        GlasmioMenu(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-            itemCount = ShelfSort.entries.size,
-            backdrop = LocalGlassBackdrop.current,
-            reserveCheckmarkSpace = true,
-            anchor = { onClick ->
-                GlasmioIconButton(onClick = onClick, size = 48.dp) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                        contentDescription = "排序：${sort.label}",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            },
-            content = { bd, close ->
-                ShelfSort.entries.forEach { option ->
-                    GlasmioMenuItem(
-                        title = option.label,
-                        onClick = {
-                            expanded = false
-                            onSort(option)
-                            close()
-                        },
-                        checked = option == sort,
-                        backdrop = bd,
-                    )
-                }
-            },
-        )
-    }
-    GlasmioIconButton(onClick = onImport, size = 48.dp, enabled = !importing) {
-        if (importing) {
-            GlasmioActivityIndicator(color = colors.accent, size = 16.dp)
-        } else {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = "导入书籍",
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-    GlasmioIconButton(onClick = onOpenSettings, size = 48.dp) {
-        Icon(
-            imageVector = Icons.Filled.Settings,
-            contentDescription = "设置",
-            modifier = Modifier.size(20.dp),
-        )
-    }
+    var addOpen by remember { mutableStateOf(false) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    ShelfAddMenu(
+        expanded = addOpen,
+        onExpandedChange = { addOpen = it },
+        importing = importing,
+        onAddLocal = callbacks.onAddLocal,
+    )
+    ShelfOverflowMenu(
+        expanded = overflowOpen,
+        onExpandedChange = { overflowOpen = it },
+        sort = sort,
+        onSort = onSort,
+        entries = buildOverflowEntries(callbacks, booksEmpty = !booksNotEmpty),
+    )
 }
 
-// ---------------------------------------------------------------- M3 降级布局（glass == false，原样保留）
+// ---------------------------------------------------------------- M3 降级布局（glass == false）
 
 @Composable
 private fun ShelfPage(
     books: List<ShelfBookUi>,
+    tabs: List<ShelfTab>,
+    selectedTabId: Long,
+    onSelectTab: (Long) -> Unit,
     sort: ShelfSort,
+    onSort: (ShelfSort) -> Unit,
+    columns: Int,
+    showName: Boolean,
+    showUnread: Boolean,
     importing: Boolean,
     dark: Boolean,
     gridState: LazyGridState,
-    pendingDelete: ShelfBookUi?,
-    onDismissDelete: () -> Unit,
-    onConfirmDelete: () -> Unit,
-    onSort: (ShelfSort) -> Unit,
-    onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
+    manageMode: Boolean,
+    manageSelected: Set<String>,
+    callbacks: ShelfCallbacks,
+    onExitManage: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
+    onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     val colors = QuewanTheme.colors
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        // 顶栏 56dp：标题严格沿用 S1（左 16dp、20sp SemiBold）
         Row(
             Modifier
                 .fillMaxWidth()
@@ -486,32 +697,44 @@ private fun ShelfPage(
                 importing = importing,
                 sort = sort,
                 onSort = onSort,
-                onImport = onImport,
-                onOpenSettings = onOpenSettings,
+                callbacks = callbacks,
             )
         }
-
+        if (manageMode) {
+            ShelfManageBar(
+                selectedCount = manageSelected.size,
+                totalCount = books.size,
+                onSelectAll = onSelectAll,
+                onDelete = onDeleteSelected,
+                onCancel = onExitManage,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        } else {
+            ShelfGroupTabs(
+                tabs = tabs,
+                selectedId = selectedTabId,
+                onSelect = onSelectTab,
+                onLongPress = callbacks.onOpenGroupManage,
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+            )
+        }
         if (books.isEmpty()) {
-            EmptyShelf(dark = dark, importing = importing, onImport = onImport)
+            EmptyShelf(dark = dark, importing = importing, onImport = callbacks.onAddLocal)
         } else {
             BookGrid(
                 books = books,
                 dark = dark,
+                columns = columns,
+                showName = showName,
+                showUnread = showUnread,
                 gridState = gridState,
+                manageMode = manageMode,
+                manageSelected = manageSelected,
                 onBookClick = onBookClick,
                 onBookLongClick = onBookLongClick,
+                onToggleSelect = onToggleSelect,
             )
         }
-    }
-
-    pendingDelete?.let { book ->
-        ShelfDeleteDialog(
-            book = book,
-            glass = false,
-            backdrop = null,
-            onDismiss = onDismissDelete,
-            onConfirm = onConfirmDelete,
-        )
     }
 }
 
@@ -521,123 +744,74 @@ private fun ShelfTopActions(
     importing: Boolean,
     sort: ShelfSort,
     onSort: (ShelfSort) -> Unit,
-    onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
+    callbacks: ShelfCallbacks,
     modifier: Modifier = Modifier,
 ) {
     val colors = QuewanTheme.colors
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (booksNotEmpty) {
-            var expanded by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                        contentDescription = "排序：${sort.label}",
-                        modifier = Modifier.size(20.dp),
-                        tint = colors.onSurface,
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconButton(onClick = callbacks.onAddLocal, enabled = !importing, modifier = Modifier.size(48.dp)) {
+            if (importing) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+            } else {
+                Icon(Icons.Filled.Add, contentDescription = "添加书籍", modifier = Modifier.size(20.dp), tint = colors.onSurface)
+            }
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "更多", modifier = Modifier.size(20.dp), tint = colors.onSurface)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = colors.surface) {
+                ShelfSort.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text("排序 · ${option.label}", fontSize = 15.sp, color = colors.onSurface) },
+                        onClick = { menuOpen = false; onSort(option) },
+                        trailingIcon = if (option == sort) {
+                            { Icon(Icons.Filled.Check, contentDescription = "当前排序", tint = colors.accent, modifier = Modifier.size(18.dp)) }
+                        } else null,
                     )
                 }
-                ShelfSortMenuFallback(
-                    expanded = expanded,
-                    current = sort,
-                    onDismiss = { expanded = false },
-                    onSort = {
-                        expanded = false
-                        onSort(it)
-                    },
-                )
+                buildOverflowEntries(callbacks, booksEmpty = !booksNotEmpty).forEach { entry ->
+                    DropdownMenuItem(
+                        text = { Text(entry.title, fontSize = 15.sp, color = if (entry.enabled) colors.onSurface else colors.onSurfaceVariant) },
+                        enabled = entry.enabled,
+                        onClick = { menuOpen = false; entry.onClick() },
+                    )
+                }
             }
-        }
-        IconButton(onClick = onImport, enabled = !importing, modifier = Modifier.size(48.dp)) {
-            if (importing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.accent,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "导入书籍",
-                    modifier = Modifier.size(20.dp),
-                    tint = colors.onSurface,
-                )
-            }
-        }
-        IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = "设置",
-                modifier = Modifier.size(20.dp),
-                tint = colors.onSurface,
-            )
         }
     }
 }
 
-/**
- * 排序菜单（M3）：仅供 glass == false 的降级路径（API<31 / 关玻璃 / Backdrop 引擎）——
- * 那里没有 Glasmio host/provider，`LocalGlassBackdrop.current` 不可用，故保留此 M3 分支。
- */
-@Composable
-private fun ShelfSortMenuFallback(
-    expanded: Boolean,
-    current: ShelfSort,
-    onDismiss: () -> Unit,
-    onSort: (ShelfSort) -> Unit,
-) {
-    val colors = QuewanTheme.colors
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-    ) {
-        ShelfSort.entries.forEach { option ->
-            DropdownMenuItem(
-                text = { Text(option.label, fontSize = 15.sp, color = colors.onSurface) },
-                onClick = { onSort(option) },
-                trailingIcon = if (option == current) {
-                    {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "当前排序",
-                            tint = colors.accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------- 网格（Legado 骨架：3 列、无作者、无百分比）
+// ---------------------------------------------------------------- 网格（Legado 骨架：无作者、无百分比）
 
 @OptIn(ExperimentalFoundationApi::class)
 private fun LazyGridScope.shelfBookItems(
     books: List<ShelfBookUi>,
     dark: Boolean,
+    showName: Boolean,
+    showUnread: Boolean,
+    manageMode: Boolean,
+    manageSelected: Set<String>,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
+    onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     items(items = books, key = { it.bookUrl }) { book ->
         ShelfBookCard(
             book = book,
             dark = dark,
+            showName = showName,
+            showUnread = showUnread,
+            manageMode = manageMode,
+            selected = manageSelected.contains(book.bookUrl),
             modifier = Modifier.animateItem(
                 fadeInSpec = tween(180),
                 fadeOutSpec = tween(150),
                 placementSpec = null, // 排序瞬时重排，不播位移动画
             ),
-            onClick = { onBookClick(book) },
-            onLongClick = { onBookLongClick(book) },
+            onClick = { if (manageMode) onToggleSelect(book) else onBookClick(book) },
+            onLongClick = { if (manageMode) onToggleSelect(book) else onBookLongClick(book) },
         )
     }
 }
@@ -646,12 +820,18 @@ private fun LazyGridScope.shelfBookItems(
 private fun BookGrid(
     books: List<ShelfBookUi>,
     dark: Boolean,
+    columns: Int,
+    showName: Boolean,
+    showUnread: Boolean,
     gridState: LazyGridState,
+    manageMode: Boolean,
+    manageSelected: Set<String>,
     onBookClick: (ShelfBookUi) -> Unit,
     onBookLongClick: (ShelfBookUi) -> Unit,
+    onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
         // 8dp 页边 / 12dp 列行间距 / 底部 106dp 让末行完整露在悬浮底栏之上（UI 规范 §2.7）
@@ -659,7 +839,17 @@ private fun BookGrid(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        shelfBookItems(books, dark, onBookClick, onBookLongClick)
+        shelfBookItems(
+            books = books,
+            dark = dark,
+            showName = showName,
+            showUnread = showUnread,
+            manageMode = manageMode,
+            manageSelected = manageSelected,
+            onBookClick = onBookClick,
+            onBookLongClick = onBookLongClick,
+            onToggleSelect = onToggleSelect,
+        )
     }
 }
 
@@ -668,6 +858,10 @@ private fun BookGrid(
 private fun ShelfBookCard(
     book: ShelfBookUi,
     dark: Boolean,
+    showName: Boolean,
+    showUnread: Boolean,
+    manageMode: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -701,7 +895,7 @@ private fun ShelfBookCard(
                 .clip(RoundedCornerShape(12.dp)),
         ) {
             CoverArea(book = book, dark = dark)
-            if (book.unreadCount > 0) {
+            if (showUnread && book.unreadCount > 0) {
                 UnreadBadge(
                     count = book.unreadCount,
                     modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
@@ -712,17 +906,25 @@ private fun ShelfBookCard(
                 dark = dark,
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
             )
+            if (manageMode) {
+                ShelfSelectMark(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                )
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = book.name,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
-            style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-            color = colors.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (showName) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = book.name,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

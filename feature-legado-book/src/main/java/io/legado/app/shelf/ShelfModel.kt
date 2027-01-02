@@ -38,6 +38,8 @@ data class ShelfBookUi(
     val latestChapterTime: Long,
     val lastCheckCount: Int,
     val order: Int,
+    /** 所属分组位图（legado `books.group`，自定义分组 groupId >= 0 按位与）。 */
+    val group: Long = 0L,
 ) {
     /** 未读章数（= legado `Book.getUnreadChapterNum()`；0 → 不渲染角标）。 */
     val unreadCount: Int
@@ -64,6 +66,7 @@ fun Book.toShelfUi(): ShelfBookUi = ShelfBookUi(
     latestChapterTime = latestChapterTime,
     lastCheckCount = lastCheckCount,
     order = order,
+    group = group,
 )
 
 /** 排序（照 legado `BookshelfFragment2.initBooksData`：默认 durChapterTime 倒序 / latestChapterTime 倒序 / 书名 Collator）。 */

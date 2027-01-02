@@ -64,6 +64,102 @@ object ShelfStore {
         }.getOrDefault(false)
     }
 
+    /** 更新目录（本地书重解析；照 ReadBookViewModel.loadChapterListAwait 本地分支）。返回 (成功, 失败)。 */
+    suspend fun updateToc(bookUrls: List<String>): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        bookUrls.forEach { url ->
+            kotlin.runCatching {
+                val book = appDb.bookDao.getBook(url) ?: error("book not found")
+                val chapters = LocalBook.getChapterList(book)
+                appDb.bookChapterDao.delByBook(book.bookUrl)
+                appDb.bookChapterDao.insert(*chapters.toTypedArray())
+                appDb.bookDao.update(book)
+            }.onSuccess { ok++ }.onFailure { fail++ }
+        }
+        ok to fail
+    }
+
+    /** 批量删除（书架管理）。返回成功条数。 */
+    suspend fun deleteMany(bookUrls: List<String>): Int {
+        var n = 0
+        bookUrls.forEach { if (delete(it)) n++ }
+        return n
+    }
+
+    /** 批量加分组（按位或，保留原有分组）。 */
+    suspend fun addToGroup(bookUrls: List<String>, groupId: Long): Int = withContext(Dispatchers.IO) {
+        var n = 0
+        bookUrls.forEach { url ->
+            kotlin.runCatching {
+                val book = appDb.bookDao.getBook(url) ?: return@runCatching
+                book.group = book.group or groupId
+                appDb.bookDao.update(book)
+                n++
+            }
+        }
+        n
+    }
+
+    // ---------------------------------------------------------------- 书单（JSON）导出 / 导入
+
+    data class ShelfExportRow(
+        val bookUrl: String,
+        val name: String,
+        val author: String,
+        val group: Long,
+        val groupName: String,
+    )
+
+    /** 导出书单 JSON（`[{bookUrl,name,author,group,groupName}]`）到 SAF uri。返回条数。 */
+    suspend fun exportShelf(context: Context, uri: Uri, rows: List<ShelfExportRow>): Int =
+        withContext(Dispatchers.IO) {
+            val arr = org.json.JSONArray()
+            rows.forEach { r ->
+                arr.put(
+                    org.json.JSONObject()
+                        .put("bookUrl", r.bookUrl)
+                        .put("name", r.name)
+                        .put("author", r.author)
+                        .put("group", r.group)
+                        .put("groupName", r.groupName),
+                )
+            }
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(arr.toString(2).toByteArray(Charsets.UTF_8))
+            } ?: error("无法写入导出文件")
+            rows.size
+        }
+
+    /**
+     * 导入书单：按 bookUrl 命中已有书 → 用 group（或 groupName 查到的 groupId）更新分组；
+     * 未命中的跳过（不写脏数据）。返回 (更新数, 跳过数)。
+     */
+    suspend fun importShelf(context: Context, uri: Uri): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val text = context.contentResolver.openInputStream(uri)?.use {
+            it.readBytes().toString(Charsets.UTF_8)
+        } ?: error("无法读取书单")
+        val arr = org.json.JSONArray(text)
+        var updated = 0
+        var skipped = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("bookUrl")
+            val book = if (url.isNotBlank()) appDb.bookDao.getBook(url) else null
+            if (book == null) { skipped++; continue }
+            var gid = o.optLong("group", 0L)
+            if (gid == 0L) {
+                val name = o.optString("groupName")
+                if (name.isNotBlank()) gid = appDb.bookGroupDao.getByName(name)?.groupId ?: 0L
+            }
+            if (gid <= 0L) { skipped++; continue }
+            book.group = gid
+            appDb.bookDao.update(book)
+            updated++
+        }
+        updated to skipped
+    }
+
     // ---------------------------------------------------------------- 内部工具
 
     private fun queryDisplayName(context: Context, uri: Uri): String? = kotlin.runCatching {
