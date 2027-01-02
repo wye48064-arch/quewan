@@ -431,6 +431,7 @@ internal fun QuewanNavHost(
             SettingsScreen(
                 settingsRepository = settingsRepository,
                 onBack = { navController.popBackStack() },
+                onOpenBookSettings = { navController.navigate(RouteKey.BOOK_SETTINGS) },
             )
         }
     }

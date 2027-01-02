@@ -7,6 +7,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.quewan.core.common.FeatureInitializer
 import com.quewan.core.model.RouteKey
+import io.legado.app.shelf.BookSettingsScreen
 import io.legado.app.shelf.LegadoBookshelfScreen
 
 class LegadoBookInitializer : FeatureInitializer {
@@ -17,6 +18,12 @@ class LegadoBookInitializer : FeatureInitializer {
         composable(route = RouteKey.BOOKSHELF) {
             LegadoBookshelfScreen(
                 onOpenSettings = { navController.navigate(RouteKey.SETTINGS) },
+            )
+        }
+        // S2.3：书库设置二级页（设置页「书库设置」入口进入；返回 popBackStack 回设置页）
+        composable(route = RouteKey.BOOK_SETTINGS) {
+            BookSettingsScreen(
+                onBack = { navController.popBackStack() },
             )
         }
     }

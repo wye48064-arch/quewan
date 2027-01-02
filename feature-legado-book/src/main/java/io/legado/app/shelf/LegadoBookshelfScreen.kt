@@ -61,7 +61,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -623,7 +623,6 @@ private fun ShelfPinnedPage(
                         actions = {
                             ShelfPinnedActions(
                                 booksNotEmpty = books.isNotEmpty(),
-                                importing = importing,
                                 sort = sort,
                                 onSort = onSort,
                                 callbacks = callbacks,
@@ -656,23 +655,15 @@ private fun ShelfPinnedPage(
     }
 }
 
-/** 顶栏右 2 枚 48dp 玻璃圆钮：⊕（添加）/ ⋮（溢出）；走 pageBackdrop（不传 sampleBackdrop=false）。 */
+/** 顶栏右 2 枚 48dp 玻璃圆钮：⋮（溢出）/ ⚙（设置，直进设置页）；走 pageBackdrop（不传 sampleBackdrop=false）。 */
 @Composable
 private fun ShelfPinnedActions(
     booksNotEmpty: Boolean,
-    importing: Boolean,
     sort: ShelfSort,
     onSort: (ShelfSort) -> Unit,
     callbacks: ShelfCallbacks,
 ) {
-    var addOpen by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
-    ShelfAddMenu(
-        expanded = addOpen,
-        onExpandedChange = { addOpen = it },
-        importing = importing,
-        onAddLocal = callbacks.onAddLocal,
-    )
     ShelfOverflowMenu(
         expanded = overflowOpen,
         onExpandedChange = { overflowOpen = it },
@@ -680,6 +671,13 @@ private fun ShelfPinnedActions(
         onSort = onSort,
         entries = buildOverflowEntries(callbacks, booksEmpty = !booksNotEmpty),
     )
+    GlasmioIconButton(onClick = callbacks.onOpenSettings, size = 48.dp) {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = "设置",
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 // ---------------------------------------------------------------- M3 降级布局（glass == false）
@@ -729,7 +727,6 @@ private fun ShelfPage(
             }
             ShelfTopActions(
                 booksNotEmpty = books.isNotEmpty(),
-                importing = importing,
                 sort = sort,
                 onSort = onSort,
                 callbacks = callbacks,
@@ -781,7 +778,6 @@ private fun ShelfPage(
 @Composable
 private fun ShelfTopActions(
     booksNotEmpty: Boolean,
-    importing: Boolean,
     sort: ShelfSort,
     onSort: (ShelfSort) -> Unit,
     callbacks: ShelfCallbacks,
@@ -790,13 +786,6 @@ private fun ShelfTopActions(
     val colors = QuewanTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IconButton(onClick = callbacks.onAddLocal, enabled = !importing, modifier = Modifier.size(48.dp)) {
-            if (importing) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
-            } else {
-                Icon(Icons.Filled.Add, contentDescription = "添加书籍", modifier = Modifier.size(20.dp), tint = colors.onSurface)
-            }
-        }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "更多", modifier = Modifier.size(20.dp), tint = colors.onSurface)
@@ -819,6 +808,9 @@ private fun ShelfTopActions(
                     )
                 }
             }
+        }
+        IconButton(onClick = callbacks.onOpenSettings, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp), tint = colors.onSurface)
         }
     }
 }

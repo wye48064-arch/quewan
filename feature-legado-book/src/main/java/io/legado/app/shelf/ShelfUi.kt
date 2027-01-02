@@ -286,7 +286,6 @@ internal fun buildOverflowEntries(c: ShelfCallbacks, booksEmpty: Boolean): List<
     ShelfMenuEntry("export", "导出书单", sectionStart = true, enabled = !booksEmpty, onClick = c.onExport),
     ShelfMenuEntry("import", "导入书单", onClick = c.onImportList),
     ShelfMenuEntry("logs", "日志", sectionStart = true, onClick = c.onOpenLogs),
-    ShelfMenuEntry("mine", "我的", sectionStart = true, onClick = c.onOpenSettings),
 )
 
 private const val MENU_ROW_HEIGHT_DP = 44
@@ -350,55 +349,6 @@ internal fun ShelfOverflowMenu(
                         backdrop = bd,
                     )
                 }
-            }
-        },
-    )
-}
-
-/** ⊕ 添加：同一 GlasmioMenu 短面板（当前仅「添加本地书」；远程/网址待 S2.5 后再加）。 */
-@Composable
-internal fun ShelfAddMenu(
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    importing: Boolean,
-    onAddLocal: () -> Unit,
-) {
-    val colors = QuewanTheme.colors
-    val entries = buildList {
-        add(ShelfMenuEntry("add_local", "添加本地书", onClick = onAddLocal))
-    }
-    val contentHeight = entries.size * MENU_ROW_HEIGHT_DP + 16
-    GlasmioMenu(
-        expanded = expanded,
-        onExpandedChange = onExpandedChange,
-        itemCount = entries.size,
-        backdrop = LocalGlassBackdrop.current,
-        menuWidth = 208.dp,
-        heightOverride = contentHeight.dp,
-        anchor = { onClick ->
-            GlasmioIconButton(onClick = onClick, enabled = !importing, size = 48.dp) {
-                if (importing) {
-                    io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator(color = colors.accent, size = 16.dp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = "添加书籍",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        },
-        content = { bd, close ->
-            Box(Modifier.padding(vertical = 8.dp)) {
-                GlasmioMenuItem(
-                    title = entries[0].title,
-                    onClick = {
-                        close()
-                        onAddLocal()
-                    },
-                    rowHeight = MENU_ROW_HEIGHT_DP.dp,
-                    backdrop = bd,
-                )
             }
         },
     )

@@ -10,6 +10,8 @@ object RouteKey {
     const val VIDEO = "video"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    /** 书库设置二级页（feature-legado-book 提供：TXT 规则/替换/书签/阅读记录/备份/关于）。 */
+    const val BOOK_SETTINGS = "book_settings"
 
     /**
      * 沉浸式路由前缀扩展点（预留）：
