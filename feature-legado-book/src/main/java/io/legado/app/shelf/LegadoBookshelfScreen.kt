@@ -15,12 +15,15 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,9 +72,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,8 +93,8 @@ import com.quewan.core.ui.component.PageScrollBus
 import com.quewan.core.ui.glass.GlassSwitch
 import com.quewan.core.ui.theme.QuewanTheme
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
-import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.render.Backdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.emptyBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioActivityIndicator
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
@@ -106,15 +112,21 @@ import kotlinx.coroutines.launch
  * 玻璃门控（UI 规范 §3.2/§3.4）：API≥31 + 液态玻璃开关开 + 引擎非 Backdrop。
  * 不满足时整页走 M3 实色件降级（位置/间距/触控区不变，版式零跳动）。
  *
- * ⚠ P0 止血（2027-01-02）：书架页位于 app 外壳 `GlasmioBackdropHost(sampledContent = QuewanNavHost)`
- * 的采样层内，页内再嵌第二个 `GlasmioBackdropHost` 会让内层 RenderNode 进入外层采样树 →
- * RenderNode 自引用成环 → `RenderNode::prepareTreeImpl ↔ SkiaDisplayList::prepareListAndChildren`
- * 无限递归 → RenderThread `Fatal signal 11`（栈溢出，启动即崩）。
- * 故本版**强制走 M3 降级分支**（恒 false，不组合任何 Glasmio 采样宿主）；玻璃按钮方案见下一轮提交。
+ * ⚠ P0 根因（2027-01-02 真机实锤）：书架页位于 app 外壳 `GlasmioBackdropHost(sampledContent = QuewanNavHost)`
+ * 的采样层内，页内再嵌第二个 `GlasmioBackdropHost` → 内层 RenderNode 进入外层采样树 → 自引用成环 →
+ * `RenderNode::prepareTreeImpl ↔ SkiaDisplayList::prepareListAndChildren` 无限递归 → RenderThread
+ * `Fatal signal 11`（启动即崩）。修法：**页内不再建采样宿主**，所有 Glasmio 件一律
+ * `sampleBackdrop = false` + 显式 `emptyBackdrop()`（不采样任何内容层，只保留 Glasmio 自己的
+ * 材质染色/描边/高光/按压物理）；菜单/弹窗沿用 Glasmio 件并以 `emptyBackdrop()` 传入。
  */
 @Composable
 private fun rememberShelfGlass(): Boolean {
-    return false // P0 止血：临时关闭页内 Glasmio 玻璃宿主（禁止在 sampledContent 内再嵌 GlasmioBackdropHost）
+    val context = LocalContext.current
+    val switchOn = GlassSwitch.isEnabled
+    val engine by remember(context) {
+        SettingsRepository(context.applicationContext).glassEngineFlow
+    }.collectAsStateWithLifecycle(initialValue = SettingsRepository.ENGINE_GLASMIO)
+    return Build.VERSION.SDK_INT >= 31 && switchOn && engine != SettingsRepository.ENGINE_BACKDROP
 }
 
 /**
@@ -193,32 +205,10 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(colors.background)) {
-        if (glass) {
-            GlasmioBackdropHost(
-                modifier = Modifier.fillMaxSize(),
-                sampledContent = { bd -> page(bd, false) },
-                overlayContent = { bd ->
-                    Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                        ShelfTopActions(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 8.dp)
-                                .height(56.dp),
-                            booksNotEmpty = books.isNotEmpty(),
-                            importing = importing,
-                            sort = sort,
-                            glass = true,
-                            backdrop = bd,
-                            onSort = { sort = it },
-                            onImport = launchImport,
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
-                },
-            )
-        } else {
-            page(null, true)
-        }
+        // 不嵌套采样：书架页处于 app 外壳 GlasmioBackdropHost 的 sampledContent 内，
+        // 这里**不再创建第二个 GlasmioBackdropHost**（会 RenderNode 成环 → RenderThread SIGSEGV）；
+        // 玻璃圆钮改用 Glasmio 的 sampleBackdrop=false + emptyBackdrop()（不采样任何内容层）。
+        page(if (glass) emptyBackdrop() else null, true)
     }
 }
 
@@ -283,8 +273,8 @@ private fun ShelfPage(
                     booksNotEmpty = books.isNotEmpty(),
                     importing = importing,
                     sort = sort,
-                    glass = false,
-                    backdrop = null,
+                    glass = glass,
+                    backdrop = backdrop,
                     onSort = onSort,
                     onImport = onImport,
                     onOpenSettings = onOpenSettings,
@@ -349,6 +339,13 @@ private fun ShelfTopActions(
     }
 }
 
+/**
+ * 菜单/弹窗能否用 Glasmio 件：本页无法提供真实 backdrop（采样会成环），
+ * GlasmioMenu/GlasmioAlertDialog 在 emptyBackdrop 下渲染成纯灰面板（明暗细节全丢），
+ * 观感劣于 M3 白卡片 → 1C 固定走 M3 降级分支（UI 规范 §3.2 降级列）；带 backdrop 后可切回。
+ */
+private const val ShelfGlassPopups = false
+
 @Composable
 private fun SortAction(
     sort: ShelfSort,
@@ -359,7 +356,7 @@ private fun SortAction(
     val colors = QuewanTheme.colors
     var expanded by remember { mutableStateOf(false) }
     val desc = "排序：${sort.label}"
-    if (glass && backdrop != null) {
+    if (ShelfGlassPopups && glass && backdrop != null) {
         GlasmioMenu(
             expanded = expanded,
             onExpandedChange = { expanded = it },
@@ -367,13 +364,11 @@ private fun SortAction(
             backdrop = backdrop,
             reserveCheckmarkSpace = true,
             anchor = { open ->
-                GlasmioIconButton(onClick = open, backdrop = backdrop, size = 48.dp) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                        contentDescription = desc,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                ShelfGlassIconButton(
+                    onClick = open,
+                    icon = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = desc,
+                )
             },
         ) { bd, close ->
             ShelfSort.entries.forEach { option ->
@@ -390,14 +385,23 @@ private fun SortAction(
             }
         }
     } else {
+        // 触发器保留玻璃药丸（与另两枚一致），仅菜单面板走 M3 降级
         Box {
-            IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Sort,
+            if (glass && backdrop != null) {
+                ShelfGlassIconButton(
+                    onClick = { expanded = true },
+                    icon = Icons.AutoMirrored.Filled.Sort,
                     contentDescription = desc,
-                    modifier = Modifier.size(20.dp),
-                    tint = colors.onSurface,
                 )
+            } else {
+                IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = desc,
+                        modifier = Modifier.size(20.dp),
+                        tint = colors.onSurface,
+                    )
+                }
             }
             DropdownMenu(
                 expanded = expanded,
@@ -439,22 +443,13 @@ private fun ImportAction(
 ) {
     val colors = QuewanTheme.colors
     if (glass && backdrop != null) {
-        GlasmioIconButton(
+        ShelfGlassIconButton(
             onClick = onImport,
-            backdrop = backdrop,
-            size = 48.dp,
+            icon = Icons.Filled.Add,
+            contentDescription = "导入书籍",
             enabled = !importing,
-        ) {
-            if (importing) {
-                GlasmioActivityIndicator(color = colors.accent, size = 16.dp)
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "导入书籍",
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
+            loading = importing,
+        )
     } else {
         IconButton(onClick = onImport, enabled = !importing, modifier = Modifier.size(48.dp)) {
             if (importing) {
@@ -483,13 +478,11 @@ private fun SettingsAction(
 ) {
     val colors = QuewanTheme.colors
     if (glass && backdrop != null) {
-        GlasmioIconButton(onClick = onOpenSettings, backdrop = backdrop, size = 48.dp) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = "设置",
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        ShelfGlassIconButton(
+            onClick = onOpenSettings,
+            icon = Icons.Filled.Settings,
+            contentDescription = "设置",
+        )
     } else {
         IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
             Icon(
@@ -498,6 +491,76 @@ private fun SettingsAction(
                 modifier = Modifier.size(20.dp),
                 tint = colors.onSurface,
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 无采样玻璃件（P0 后方案 c）
+//
+// Glasmio 的 GlassSurface 在 sampleBackdrop=false 时不会绘制材质（只剩图标），
+// 而页内又不能建第二个 GlasmioBackdropHost（RenderNode 成环 → SIGSEGV）。
+// 故：可见的「玻璃药丸」由本页自绘（半透明渐变底 + 1dp 高光描边 + 轻投影），
+// 圆钮内仍用 GlasmioIconButton(sampleBackdrop=false) 承接点击/禁用/按压物理与内容色。
+
+@Composable
+private fun GlassPill(
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val dark = isSystemInDarkTheme()
+    Box(
+        modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.10f),
+                spotColor = Color.Black.copy(alpha = 0.16f),
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    if (dark) listOf(Color(0xFF3C3C46), Color(0xFF24242C))
+                    else listOf(Color(0xFFFFFFFF), Color(0xFFE6E6EE)),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                color = if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.95f),
+                shape = shape,
+            ),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+@Composable
+private fun ShelfGlassIconButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+) {
+    val colors = QuewanTheme.colors
+    GlassPill(Modifier.size(48.dp)) {
+        GlasmioIconButton(
+            onClick = onClick,
+            backdrop = emptyBackdrop(),
+            sampleBackdrop = false,
+            size = 48.dp,
+            enabled = enabled,
+        ) {
+            if (loading) {
+                GlasmioActivityIndicator(color = colors.accent, size = 16.dp)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -746,22 +809,58 @@ private fun ImportPrimaryButton(
 ) {
     val colors = QuewanTheme.colors
     if (glass && backdrop != null) {
-        GlasmioButton(
-            onClick = onImport,
-            backdrop = backdrop,
-            modifier = Modifier.widthIn(min = 168.dp),
-            enabled = !importing,
-            emphasis = GlassEmphasis.Prominent,
-            size = GlasmioButtonSize.Large,
-            loading = importing,
+        // 强调色玻璃药丸（无采样）：渐变底 + 高光描边 + 轻投影；按压用 ripple
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .height(50.dp)
+                .widthIn(min = 168.dp)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = colors.accent.copy(alpha = 0.30f),
+                    spotColor = colors.accent.copy(alpha = 0.40f),
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF3FA3FF), Color(0xFF0A84FF)),
+                    ),
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    enabled = !importing,
+                    onClick = onImport,
+                )
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("导入本地书")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (importing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = Color.White,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (importing) "导入中…" else "导入本地书",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
+            }
         }
     } else {
         Button(
@@ -830,7 +929,7 @@ private fun ShelfDeleteDialog(
     val colors = QuewanTheme.colors
     val shortName = if (book.name.length > 12) book.name.take(12) + "…" else book.name
     val message = "「$shortName」将从书架移除，本地文件一并删除，不可恢复。"
-    if (glass && backdrop != null) {
+    if (ShelfGlassPopups && glass && backdrop != null) {
         GlasmioAlertDialog(
             onDismissRequest = onDismiss,
             title = "删除这本书？",
