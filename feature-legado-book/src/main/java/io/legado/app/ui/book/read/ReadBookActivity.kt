@@ -5,7 +5,6 @@
 // （菜单/朗读/搜索/书签/换源留空标 TODO(1B)）。翻页/排版/分页/章节加载全在照搬的 page/** 与 ReadBook.kt。
 package io.legado.app.ui.book.read
 
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -28,7 +27,7 @@ import io.legado.app.model.ReadBook
 import io.legado.app.model.localBook.LocalBook
 import io.legado.app.ui.book.read.page.ContentTextView
 import io.legado.app.ui.book.read.page.ReadView
-import io.legado.app.ui.book.toc.TocActivity
+import io.legado.app.ui.book.toc.TocActivityResult
 import io.legado.app.utils.setLightStatusBar
 import io.legado.app.utils.viewbindingdelegate.viewBinding
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +39,10 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
     override val binding: ActivityBookReadBinding by viewBinding(ActivityBookReadBinding::inflate)
     private val handler = Handler(Looper.getMainLooper())
     private var initFinish = false
+    // 照 legado：目录页回传 index/chapterPos → ReadBook.openChapter 跳章
+    private val tocActivity = registerForActivityResult(TocActivityResult()) { r ->
+        r?.let { ReadBook.openChapter(it[0] as Int, it[1] as Int) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ReadBook.msg = null
@@ -143,9 +146,9 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
     override fun screenOffTimerStart() = keepScreenOn(true)
 
     override fun autoPageStop() = binding.readView.autoPager.stop()
-    override fun openChapterList() = startActivity(
-        Intent(this, TocActivity::class.java).putExtra("bookUrl", ReadBook.book?.bookUrl)
-    )
+    override fun openChapterList() {
+        tocActivity.launch(ReadBook.book?.bookUrl ?: "")
+    }
 
     override fun addBookmark() = Unit // TODO(1B): 书签（Bookmark 表 + BookmarkDialog）未搬
     override fun changeReplaceRuleState() = Unit // TODO(1B): 替换净化开关（ReadMenu）未搬
