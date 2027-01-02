@@ -17,7 +17,8 @@ android {
     }
     buildFeatures {
         viewBinding = true
-        // dataBinding 已实测可用，但 legado-new 实测 0 处使用，不需要，故不开启
+        // 1B：legado 有 <layout> 布局（dataBinding 生成布局绑定类），阅读器/目录用到
+        dataBinding = true
         buildConfig = true
         compose = true
     }
@@ -52,6 +53,17 @@ dependencies {
     implementation(libs.commons.text)
     implementation(libs.androidx.documentfile)
     implementation(libs.splitties.systemservices)
+    // 1B 阅读器 + 目录（照搬 legado 正文本体所需的 6 个依赖，全部 Google / Maven Central）
+    implementation(libs.androidx.material)
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.constraintlayout)
+    implementation(libs.androidx.viewpager2)
+    implementation(libs.androidx.preference.ktx)
+    implementation(libs.splitties.views)
+    implementation(libs.splitties.activities)
+    // 1B 追加（用户拍板）：图片加载统一 Glide（对齐 legado；canvasrecorder/ImageProvider 用 runtime 即可）
+    implementation(libs.glide)
+    implementation(libs.androidx.collection)
     implementation(project(":modules:book"))
     implementation(project(":modules:rhino"))
     implementation(platform(libs.androidx.compose.bom))

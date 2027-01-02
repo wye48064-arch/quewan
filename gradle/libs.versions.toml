@@ -32,6 +32,14 @@ splitties = "3.0.0"
 jsoup = "1.16.2"
 commonsText = "1.13.1"
 documentfile = "1.1.0"
+# Step 1B 阅读器（正文本体照搬 legado-new，版本对齐）
+material = "1.13.0"
+recyclerview = "1.4.0"
+constraintlayout = "2.2.1"
+viewpager2 = "1.1.0"
+preference = "1.2.1"
+# 1B 追加（用户拍板）：全项目图片加载统一走 Glide，对齐 legado（Maven Central）
+glide = "4.16.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -73,6 +81,15 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 commons-text = { group = "org.apache.commons", name = "commons-text", version.ref = "commonsText" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 splitties-systemservices = { group = "com.louiscad.splitties", name = "splitties-systemservices", version.ref = "splitties" }
+# ===== S2 Step 1B 阅读器 + 目录（1B 引入）=====
+androidx-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
+androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
+androidx-viewpager2 = { group = "androidx.viewpager2", name = "viewpager2", version.ref = "viewpager2" }
+androidx-preference-ktx = { group = "androidx.preference", name = "preference-ktx", version.ref = "preference" }
+splitties-views = { group = "com.louiscad.splitties", name = "splitties-views", version.ref = "splitties" }
+splitties-activities = { group = "com.louiscad.splitties", name = "splitties-activities", version.ref = "splitties" }
+glide = { group = "com.github.bumptech.glide", name = "glide", version.ref = "glide" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import androidx.annotation.ColorRes
@@ -79,3 +81,11 @@ val Context.isPad: Boolean
 
 val Context.isDebuggable: Boolean
     get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+// ===== 1B 恢复（legado 原文三行，阅读器/目录/主题大量使用）=====
+fun Context.getCompatColor(@ColorRes id: Int): Int = ContextCompat.getColor(this, id)
+
+fun Context.getCompatDrawable(@DrawableRes id: Int): Drawable? = ContextCompat.getDrawable(this, id)
+
+fun Context.getCompatColorStateList(@ColorRes id: Int): ColorStateList? =
+    ContextCompat.getColorStateList(this, id)

@@ -2,6 +2,8 @@ package io.legado.app.help
 
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.TxtTocRule
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.help.config.ThemeConfig
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonArray
 import splitties.init.appCtx
@@ -26,6 +28,23 @@ object DefaultData {
     fun importDefaultTocRules() {
         appDb.txtTocRuleDao.deleteDefault()
         appDb.txtTocRuleDao.insert(*txtTocRules.toTypedArray())
+    }
+
+    // ===== 1B 恢复（legado 原文）：主题默认配置 + 阅读界面默认配置 =====
+    val themeConfigs: List<ThemeConfig.Config> by lazy {
+        val json = String(
+            appCtx.assets.open("defaultData${File.separator}${ThemeConfig.configFileName}")
+                .readBytes()
+        )
+        GSON.fromJsonArray<ThemeConfig.Config>(json).getOrNull() ?: emptyList()
+    }
+
+    val readConfigs: List<ReadBookConfig.Config> by lazy {
+        val json = String(
+            appCtx.assets.open("defaultData${File.separator}${ReadBookConfig.configFileName}")
+                .readBytes()
+        )
+        GSON.fromJsonArray<ReadBookConfig.Config>(json).getOrNull() ?: emptyList()
     }
 
 }

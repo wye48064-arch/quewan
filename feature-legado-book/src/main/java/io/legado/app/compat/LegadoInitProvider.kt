@@ -11,8 +11,13 @@ import android.util.Log
 import io.legado.app.BuildConfig
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.appDb
+import io.legado.app.constant.PreferKey
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.config.ThemeConfig
 import io.legado.app.model.localBook.LocalBook
+import io.legado.app.utils.getPrefBoolean
+import io.legado.app.utils.putPrefBoolean
+import io.legado.app.utils.putPrefInt
 import splitties.init.appCtx
 import splitties.init.injectAsAppCtx
 import java.io.File
@@ -39,10 +44,29 @@ class LegadoInitProvider : ContentProvider() {
         } catch (t: Throwable) {
             Log.e(TAG, "APPCTX_FAIL", t)
         }
+        try {
+            initReaderTheme(ctx)
+        } catch (t: Throwable) {
+            Log.e(TAG, "THEME_INIT_FAIL", t)
+        }
         Handler(Looper.getMainLooper()).post {
             Thread { warmUp() }.start()
         }
         return true
+    }
+
+    /**
+     * S2 Step 1B：阅读器主题最小品牌统一（主理人裁决 3）。
+     * legado 原本在 App.onCreate 里做 ThemeConfig.applyDayNightInit；本项目不搬 App.kt，
+     * 故在 provider 里做一次：首次把 cAccent/cNAccent 预置成品牌色 #0A84FF，再按主题写 ThemeStore。
+     */
+    private fun initReaderTheme(ctx: Context) {
+        if (!ctx.getPrefBoolean(KEY_ACCENT_INITED, false)) {
+            ctx.putPrefInt(PreferKey.cAccent, BRAND_ACCENT)
+            ctx.putPrefInt(PreferKey.cNAccent, BRAND_ACCENT)
+            ctx.putPrefBoolean(KEY_ACCENT_INITED, true)
+        }
+        ThemeConfig.applyDayNightInit(ctx)
     }
 
     private fun warmUp() {
@@ -83,7 +107,9 @@ class LegadoInitProvider : ContentProvider() {
                         TAG,
                         "PARSE_OK name=${book.name} type=${book.type} chapters=${chapters.size} " +
                                 "first=${chapters.firstOrNull()?.title} charset=${book.charset} " +
-                                "tocRule=${book.tocUrl.take(28)} rules=${db.txtTocRuleDao.count}"
+                                "tocRule=${book.tocUrl.take(28)} rules=${db.txtTocRuleDao.count} " +
+                                // 1B：带出 bookUrl，供 am start -n ...ReadBookActivity --es bookUrl <url> 自检
+                                "bookUrl=${book.bookUrl}"
                     )
                 } catch (t: Throwable) {
                     Log.e(TAG, "PARSE_FAIL file=${file.name}", t)
@@ -167,5 +193,9 @@ class LegadoInitProvider : ContentProvider() {
 
     companion object {
         const val TAG = "LegadoStep1"
+        private const val KEY_ACCENT_INITED = "s2_1b_accent_inited"
+
+        /** 品牌蓝 #0A84FF（与应用壳/书库 UI 规范一致） */
+        private const val BRAND_ACCENT = 0xFF0A84FF.toInt()
     }
 }

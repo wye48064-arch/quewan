@@ -103,8 +103,35 @@ object BookHelp {
 
     // TODO(1B): clearComicCache（漫画图片缓存清理，依赖 NetworkUtils/AppPattern.imgPattern）
 
-    // TODO(1B): saveContent/saveImages/saveImage/getImage/writeImage/isImageExist/getImageSuffix/flowImages
-    // 依赖 AnalyzeUrl(联网)/ImageUtils/EventBus，随阅读器图片链路一起恢复
+    // TODO(1B): saveContent/saveImages/saveImage/flowImages
+    // 依赖 AnalyzeUrl(联网)/ImageUtils/EventBus，随"书源联网取图"一起恢复
+
+    // 1B 恢复（legado 原文，仅本地/EPUB 图片缓存路径，供 ImageProvider 用）
+    fun getImage(book: Book, src: String): File {
+        return downloadDir.getFile(
+            cacheFolderName,
+            book.getFolderName(),
+            cacheImageFolderName,
+            "${MD5Utils.md5Encode16(src)}.${getImageSuffix(src)}"
+        )
+    }
+
+    @Synchronized
+    fun writeImage(book: Book, src: String, bytes: ByteArray) {
+        getImage(book, src).createFileIfNotExist().writeBytes(bytes)
+    }
+
+    @Synchronized
+    fun isImageExist(book: Book, src: String): Boolean {
+        return getImage(book, src).exists()
+    }
+
+    // TODO(1B) 化简：legado 原文走 UrlUtil.getSuffix（依赖 CustomUrl/analyzeRule），此处改等价简易后缀截取
+    fun getImageSuffix(src: String): String {
+        val suffix = src.substringAfterLast("/").substringBefore("?").substringBefore("#")
+            .substringAfterLast(".", "")
+        return if (suffix.length in 1..5 && suffix.matches(Regex("[a-zA-Z0-9]+"))) suffix else "jpg"
+    }
 
     fun saveText(
         book: Book,

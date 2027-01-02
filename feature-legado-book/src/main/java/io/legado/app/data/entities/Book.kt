@@ -10,11 +10,13 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import io.legado.app.constant.AppPattern
 import io.legado.app.constant.BookType
+import io.legado.app.constant.PageAnim
 import io.legado.app.help.book.getFolderNameNoCache
 import io.legado.app.help.book.isEpub
 import io.legado.app.help.book.isImage
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.data.appDb
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
@@ -223,7 +225,15 @@ data class Book(
         config.pageAnim = pageAnim
     }
 
-    // TODO(1B): getPageAnim() 依赖 ReadBookConfig.pageAnim，随阅读器排版配置一起恢复
+    // 1B 恢复（legado 原文）
+    fun getPageAnim(): Int {
+        var pageAnim = config.pageAnim
+            ?: if (isImage) PageAnim.scrollPageAnim else ReadBookConfig.pageAnim
+        if (pageAnim < 0) {
+            pageAnim = ReadBookConfig.pageAnim
+        }
+        return pageAnim
+    }
 
     fun setImageStyle(imageStyle: String?) {
         config.imageStyle = imageStyle
