@@ -37,7 +37,8 @@ include(":core-ui")
 include(":core-storage")
 
 // feature 模块（彼此零依赖，仅依赖 core-*）
-include(":feature-bookshelf")
+// S2 Step 1C：书库改由 :feature-legado-book 的 Compose 书架提供（LegadoBookInitializer 注册 RouteKey.BOOKSHELF），
+// 原自研书架 :feature-bookshelf 已删除
 include(":feature-audio")
 include(":feature-video")
 

@@ -71,4 +71,18 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    // 1C：Compose 书架（Legado 样式 + 玻璃按钮）——feature → core-* 单向依赖，feature 间零依赖
+    implementation(project(":core-model"))
+    implementation(project(":core-common"))
+    implementation(project(":core-ui"))
+    implementation(project(":core-storage"))
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.navigation.compose)
+    // 1C：液态玻璃按钮（Glasmio 0.1.8，与 app 底栏同源材质；书架页内嵌 GlasmioBackdropHost 供 backdrop）
+    implementation(libs.glasmio.ui)
+    implementation(libs.glasmio.scaffold)
 }

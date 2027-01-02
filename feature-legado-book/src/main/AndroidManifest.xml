@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 1C：Glasmio AAR minSdk=31，本模块 minSdk=26；同 app 壳用 overrideLibrary 放开合并，
+         运行时按「SDK>=31 && 玻璃开关开 && 引擎=Glasmio」门控（见 io.legado.app.shelf.ShelfGlass） -->
+    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.core,
+        io.github.neoruaa.glasmio.glass,
+        io.github.neoruaa.glasmio.ui,
+        io.github.neoruaa.glasmio.scaffold,
+        io.github.neoruaa.glasmio.icons,
+        com.nevoit.sfcompose.library" />
 
     <application>
         <!-- S2 Step 1A-1：数据层初始化入口（feature 自带，不改 app 壳）。

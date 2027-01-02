@@ -60,10 +60,9 @@ dependencies {
 
     // feature 模块：仅参与打包与 META-INF/services 清单合并，
     // 删除 feature 时同步注释掉对应行（连同 settings.gradle.kts 的 include）即可隔离编译
-    implementation(project(":feature-bookshelf"))
     implementation(project(":feature-audio"))
     implementation(project(":feature-video"))
-    // S2 Legado 复刻：Step 0 spike 验证（namespace io.legado.app）
+    // S2 Legado 复刻（Step 1 起承担书库 Compose 书架 + 阅读器/目录；namespace io.legado.app）
     implementation(project(":feature-legado-book"))
 
     implementation(platform(libs.androidx.compose.bom))
