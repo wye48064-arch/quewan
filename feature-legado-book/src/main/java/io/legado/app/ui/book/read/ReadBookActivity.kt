@@ -136,8 +136,9 @@ class ReadBookActivity : BaseActivity<ActivityBookReadBinding>(imageBg = false),
     // ===== ReadView.CallBack =====
     override val isInitFinish: Boolean get() = initFinish
 
-    // TODO(1B): ReadMenu 菜单（进度条/字号/背景/朗读/换源…）未搬，1B 点击中区无响应
-    override fun showActionMenu() = Unit
+    // 1B 无 ReadMenu：把 legado 的「中区点击 = 打开菜单」落到菜单里当前唯一可用的入口——目录。
+    // 触发点：ReadView.onSingleTapUp 的中区九宫格 → click(AppConfig.clickActionMC)，默认值 0 即 showActionMenu()。
+    override fun showActionMenu() = openChapterList()
 
     // TODO(1B): 选字菜单（TextActionMenu）未搬，1B 不做划词
     override fun showTextActionMenu() = binding.readView.cancelSelect()
