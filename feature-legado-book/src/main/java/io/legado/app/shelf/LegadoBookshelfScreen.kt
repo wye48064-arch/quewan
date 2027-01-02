@@ -6,6 +6,7 @@ package io.legado.app.shelf
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -21,6 +22,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -83,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -95,6 +98,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -139,6 +143,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * 玻璃门控（UI 规范 §3.2/§3.4）：API≥31 + 液态玻璃开关开 + 引擎非 Backdrop。
@@ -158,6 +163,52 @@ private fun rememberShelfGlass(): Boolean {
         SettingsRepository(context.applicationContext).glassEngineFlow
     }.collectAsStateWithLifecycle(initialValue = SettingsRepository.ENGINE_GLASMIO)
     return Build.VERSION.SDK_INT >= 31 && switchOn && engine != SettingsRepository.ENGINE_BACKDROP
+}
+
+/**
+ * 书库页内左右滑手势 → 切换分组 Tab（不是切库：切库只走底栏点击）。
+ * 阈值同旧切库手势：拖过 22% 屏宽或速度 ≥900px/s；横向 slop 后才消费，竖向滚动/卡片点击不受影响。
+ */
+@Composable
+private fun rememberGroupSwipeModifier(enabled: Boolean, onSwipe: (Int) -> Unit): Modifier {
+    val enabledState = rememberUpdatedState(enabled)
+    val onSwipeState = rememberUpdatedState(onSwipe)
+    return remember(enabled) {
+        Modifier.pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            var totalDx = 0f
+            var velocityX = 0f
+            var dragStartAt = 0L
+            var lastEventTime = 0L
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    totalDx = 0f
+                    velocityX = 0f
+                    dragStartAt = SystemClock.uptimeMillis()
+                    lastEventTime = dragStartAt
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    totalDx += dragAmount
+                    val t = change.uptimeMillis
+                    if (t > lastEventTime) {
+                        velocityX = 0.6f * velocityX + 0.4f * (dragAmount / (t - lastEventTime) * 1000f)
+                        lastEventTime = t
+                    }
+                },
+                onDragEnd = {
+                    if (!enabledState.value) return@detectHorizontalDragGestures
+                    val elapsed = (lastEventTime - dragStartAt).coerceAtLeast(1L)
+                    val avgVelocityX = totalDx / elapsed * 1000f
+                    val speed = maxOf(abs(velocityX), abs(avgVelocityX))
+                    if (abs(totalDx) >= size.width * 0.22f || speed >= 900f) {
+                        onSwipeState.value(if (totalDx < 0f) +1 else -1)
+                    }
+                },
+                onDragCancel = { },
+            )
+        }
+    }
 }
 
 /**
@@ -218,6 +269,13 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
         if (tabs.none { it.id == selectedTabId }) selectedTabId = BookGroup.IdAll
     }
     val books = filterShelfBooks(allBooks, selectedTabId)
+    // 页内左右滑 = 切分组 Tab（边界静默、manageMode 禁用）
+    val onSwipeGroup: (Int) -> Unit = { delta ->
+        val idx = tabs.indexOfFirst { it.id == selectedTabId }
+        val target = if (idx >= 0) tabs.getOrNull(idx + delta) else null
+        if (target != null) selectedTabId = target.id
+    }
+    val groupSwipeEnabled = tabs.size > 1 && !manageMode && !loading
 
     // 登记网格滚动状态给 Glasmio 底栏收缩（两条路径共用同一个 gridState）
     DisposableEffect(gridState) {
@@ -328,6 +386,8 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
+                groupSwipeEnabled = groupSwipeEnabled,
+                onSwipeGroup = onSwipeGroup,
                 hasAnyBooks = allBooks.isNotEmpty(),
                 manageMode = manageMode,
                 manageSelected = manageSelected,
@@ -364,6 +424,8 @@ fun LegadoBookshelfScreen(onOpenSettings: () -> Unit) {
                 importing = importing,
                 dark = dark,
                 gridState = gridState,
+                groupSwipeEnabled = groupSwipeEnabled,
+                onSwipeGroup = onSwipeGroup,
                 hasAnyBooks = allBooks.isNotEmpty(),
                 manageMode = manageMode,
                 manageSelected = manageSelected,
@@ -538,6 +600,8 @@ private fun importSummary(result: ShelfImportResult): String = when {
 private fun ShelfPinnedPage(
     allBooks: List<ShelfBookUi>,
     loading: Boolean,
+    groupSwipeEnabled: Boolean,
+    onSwipeGroup: (Int) -> Unit,
     tabs: List<ShelfTab>,
     selectedTabId: Long,
     onSelectTab: (Long) -> Unit,
@@ -563,6 +627,7 @@ private fun ShelfPinnedPage(
 ) {
     val colors = QuewanTheme.colors
     val books = filterShelfBooks(allBooks, selectedTabId)
+    val groupSwipeModifier = rememberGroupSwipeModifier(groupSwipeEnabled, onSwipeGroup)
     // 模糊/回弹进度源：对象直传（走 GlasmioPageBody 的 motion 分支：derivedStateOf + spring + overscroll）
     val transition = rememberGlasmioTitleTransitionState(
         state = gridState,
@@ -602,7 +667,7 @@ private fun ShelfPinnedPage(
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(columns),
                                 state = gridState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().then(groupSwipeModifier),
                                 contentPadding = PaddingValues(
                                     start = 8.dp,
                                     end = 8.dp,
@@ -728,6 +793,8 @@ private fun ShelfPinnedActions(
 private fun ShelfPage(
     books: List<ShelfBookUi>,
     loading: Boolean,
+    groupSwipeEnabled: Boolean,
+    onSwipeGroup: (Int) -> Unit,
     tabs: List<ShelfTab>,
     selectedTabId: Long,
     onSelectTab: (Long) -> Unit,
@@ -752,6 +819,7 @@ private fun ShelfPage(
     onToggleSelect: (ShelfBookUi) -> Unit,
 ) {
     val colors = QuewanTheme.colors
+    val groupSwipeModifier = rememberGroupSwipeModifier(groupSwipeEnabled, onSwipeGroup)
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             Modifier
@@ -794,6 +862,7 @@ private fun ShelfPage(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
             )
         }
+        Box(Modifier.weight(1f).fillMaxWidth().then(groupSwipeModifier)) {
         if (loading) {
             // 首帧未到：不渲染空态
         } else if (books.isEmpty()) {
@@ -816,6 +885,7 @@ private fun ShelfPage(
                 onBookLongClick = onBookLongClick,
                 onToggleSelect = onToggleSelect,
             )
+        }
         }
     }
 }

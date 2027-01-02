@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.ColumnScope
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonSpec
@@ -380,15 +381,25 @@ internal fun ShelfDialog(
         GlasmioAlertDialog(
             onDismissRequest = onDismiss,
             title = title,
+            // 标题统一放大到 20sp SemiBold（库内默认 IosTypography.headline 偏小）
+            titleContent = {
+                Text(
+                    text = title,
+                    style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                    color = LocalGlassColors.current.content,
+                )
+            },
             message = message,
             backdrop = LocalGlassBackdrop.current,
             buttons = buttons,
             visible = visible,
-            // 统一上下间距：GlasmioAlertDialog 内部 Column 为 spacedBy(10) + 内边距(8/24)，
-            // 这里给内容区上下各补 6dp → 标题→内容 = 内容→按钮 = 16dp（可滚内容滚到底也对称）
+            // 间距节奏：GlasmioAlertDialog 内部 Column 为 spacedBy(10) + 内边距(8/24)。
+            // 这里内容区上补 2dp / 下补 6dp → 标题→内容 = 12dp（与分组标签段间距一致）、内容→按钮 = 16dp；
+            // 可滚内容上下 padding 相同 → 滚到底也对称。
             content = {
-                Column(Modifier.padding(top = 6.dp, bottom = 6.dp)) {
-                    content()
+                val body = content
+                Column(Modifier.padding(top = 2.dp, bottom = 6.dp)) {
+                    body()
                 }
             },
         )
@@ -396,7 +407,7 @@ internal fun ShelfDialog(
         AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = colors.surface,
-            title = { Text(title, style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold), color = colors.onSurface) },
+            title = { Text(title, style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold), color = colors.onSurface) },
             text = {
                 Column {
                     message?.let {
@@ -442,8 +453,16 @@ internal fun ShelfOptionLabel(text: String) {
         text = text,
         style = TextStyle(fontSize = 12.sp),
         color = colors.onSurfaceVariant,
-        modifier = Modifier.padding(top = 2.dp),
     )
+}
+
+/** 弹窗内一个分组：标签 + 控件（标签↔控件 8dp）。 */
+@Composable
+private fun ShelfOptionSection(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ShelfOptionLabel(label)
+        content()
+    }
 }
 
 // ---------------------------------------------------------------- 书架布局弹窗（列数 / 显示书名 / 未读角标 / 排序）
@@ -468,33 +487,39 @@ internal fun ShelfLayoutDialog(
         confirmText = null,
         onDismiss = onDismiss,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ShelfOptionLabel("列数")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShelfOptionChip("三列", columns != 1, { onColumns(3) })
-                ShelfOptionChip("单列", columns == 1, { onColumns(1) })
-            }
-            ShelfOptionLabel("显示")
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("书名", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
-                if (glass) {
-                    GlasmioSwitch(checked = showName, onCheckedChange = onShowName)
-                } else {
-                    ShelfOptionChip(if (showName) "显示" else "隐藏", showName, { onShowName(!showName) })
+        // 段间距统一 12dp（标题→列数 也是 12dp，由 ShelfDialog 的 top 2dp + 库 spacedBy 10 得到）
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ShelfOptionSection("列数") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShelfOptionChip("三列", columns != 1, { onColumns(3) })
+                    ShelfOptionChip("单列", columns == 1, { onColumns(1) })
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("未读角标", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
-                if (glass) {
-                    GlasmioSwitch(checked = showUnread, onCheckedChange = onShowUnread)
-                } else {
-                    ShelfOptionChip(if (showUnread) "显示" else "隐藏", showUnread, { onShowUnread(!showUnread) })
+            ShelfOptionSection("显示") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("书名", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
+                        if (glass) {
+                            GlasmioSwitch(checked = showName, onCheckedChange = onShowName)
+                        } else {
+                            ShelfOptionChip(if (showName) "显示" else "隐藏", showName, { onShowName(!showName) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("未读角标", style = TextStyle(fontSize = 14.sp), color = QuewanTheme.colors.onSurface)
+                        if (glass) {
+                            GlasmioSwitch(checked = showUnread, onCheckedChange = onShowUnread)
+                        } else {
+                            ShelfOptionChip(if (showUnread) "显示" else "隐藏", showUnread, { onShowUnread(!showUnread) })
+                        }
+                    }
                 }
             }
-            ShelfOptionLabel("排序")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ShelfSort.entries.forEach { option ->
-                    ShelfOptionChip(option.label, option == sort, { onSort(option) })
+            ShelfOptionSection("排序") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShelfSort.entries.forEach { option ->
+                        ShelfOptionChip(option.label, option == sort, { onSort(option) })
+                    }
                 }
             }
         }
