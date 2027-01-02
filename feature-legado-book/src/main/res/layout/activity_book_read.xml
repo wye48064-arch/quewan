@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  S2 Step 1B：裁剪版 activity_book_read.xml。
-  legado-new 原版还含 cursor_left/cursor_right/text_menu_position（选字手柄，依赖 TextActionMenu）、
-  read_menu（ReadMenu）、search_menu（SearchMenu）、navigation_bar；
-  1B 路线 B 不做菜单/搜索/选字手柄，故只保留 ReadView（留 TODO(1B) 注释，后续搬菜单时从 legado-new 拷回全量）。
+  S2 Step 4（阅读菜单）：从 legado-new 原版恢复 read_menu（ReadMenu）节点；
+  仍未搬：cursor_left/cursor_right/text_menu_position（选字手柄，依赖 TextActionMenu）、
+  search_menu（SearchMenu）、navigation_bar（菜单显隐时底部导航栏占位）。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -15,7 +14,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- TODO(1B): text_menu_position / cursor_left / cursor_right / read_menu(ReadMenu) /
-         search_menu(SearchMenu) / navigation_bar 随菜单与选字功能一起恢复 -->
+    <io.legado.app.ui.book.read.ReadMenu
+        android:id="@+id/read_menu"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- TODO(Step2+): text_menu_position / cursor_left / cursor_right（选字手柄）、
+         search_menu(SearchMenu)、navigation_bar 随选字与全文搜索一起恢复 -->
 
 </FrameLayout>
